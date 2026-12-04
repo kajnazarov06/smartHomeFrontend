@@ -8,4 +8,5 @@ export const qk = {
   /** Without `range` this is the prefix for every range of a device. */
   readings: (deviceId, range) => (range ? ['readings', deviceId, range] : ['readings', deviceId]),
   discovery: ['discovery'],
+  lights: ['lights'],
 };

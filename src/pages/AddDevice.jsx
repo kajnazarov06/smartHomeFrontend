@@ -1,28 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Clock3, Radar, TimerOff } from 'lucide-react';
+import { Check, Clock3, Lightbulb, Radar, TimerOff } from 'lucide-react';
 import { describeError } from '../api/client';
 import { useRenameDevice } from '../hooks/useDevices';
+import { useIdentifyLight, useLights, useUpdateLight } from '../hooks/useLights';
 import { SCAN_TIMEOUT, usePairConfirm, usePairStart, useProbe, useScan } from '../hooks/usePairing';
 import { useNow } from '../lib/useNow';
 import { formatCountdown } from '../lib/format';
 import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
+import { DEVICE_TYPE } from '../lib/deviceTypes';
+import { LIGHT_NAME_SUGGESTIONS, ROOMS, describeSwitchError, isSwitchBoard, plural } from '../lib/lights';
 import { Modal } from '../components/Modal';
-import { Banner, Button, Spinner, TextField } from '../components/ui';
+import { Banner, Button, SelectField, Skeleton, Spinner, TextField } from '../components/ui';
 import { PairingCodeInput } from '../components/PairingCodeInput';
 import { useToast } from '../components/Toast';
 
-const STEPS = ['Find', 'Pair', 'Name'];
+const STEP = Object.freeze({ FIND: 'find', PAIR: 'pair', NAME: 'name', DONE: 'done' });
+// Stepper labels, in order. `DONE` has no dot: it comes after the last one.
+const STEPS = [
+  { id: STEP.FIND, label: 'Find' },
+  { id: STEP.PAIR, label: 'Pair' },
+  { id: STEP.NAME, label: 'Name' },
+];
 
 export function AddDevice() {
   const navigate = useNavigate();
   const { mutateAsync: pairStart } = usePairStart();
-  const [step, setStep] = useState('find'); // find | pair | name | done
+  const [step, setStep] = useState(STEP.FIND);
   const [target, setTarget] = useState(null); // { host, name, id }
   const [pairing, setPairing] = useState(null); // { expiresAt, lockedUntil }
   const [starting, setStarting] = useState(null); // host being contacted
   const [findError, setFindError] = useState(null);
   const [device, setDevice] = useState(null);
+  const [addedLights, setAddedLights] = useState(null); // names, when a switch board was added
 
   const close = () => navigate('/', { state: device ? { highlight: device.id } : undefined });
 
@@ -34,12 +44,12 @@ export function AddDevice() {
         const res = await pairStart(t.host);
         setTarget(t);
         setPairing({ expiresAt: Date.now() + (res.expires_in ?? 120) * 1000, lockedUntil: null });
-        setStep('pair');
+        setStep(STEP.PAIR);
       } catch (err) {
         if (err.code === 'pairing_locked') {
           setTarget(t);
           setPairing({ expiresAt: null, lockedUntil: Date.now() + (err.retryAfter ?? 300) * 1000 });
-          setStep('pair');
+          setStep(STEP.PAIR);
         } else {
           setFindError(`${t.name || t.host}: ${describeError(err, "Couldn't start pairing")}`);
         }
@@ -50,37 +60,64 @@ export function AddDevice() {
     [pairStart],
   );
 
-  const stepIndex = { find: 0, pair: 1, name: 2, done: 3 }[step];
-
+  
   return (
     <Modal title="Add device" onClose={close} className="sheet-full">
-      {step !== 'done' && <Stepper current={stepIndex} />}
+      {step !== STEP.DONE && <Stepper current={STEPS.findIndex((st) => st.id === step)} />}
       <div className="modal-body" style={{ paddingTop: 28 }}>
-        {step === 'find' && <FindStep onPick={startPairing} starting={starting} error={findError} setError={setFindError} />}
-        {step === 'pair' && (
+        {step === STEP.FIND && <FindStep onPick={startPairing} starting={starting} error={findError} setError={setFindError} />}
+        {step === STEP.PAIR && (
           <PairStep
             target={target}
             pairing={pairing}
             setPairing={setPairing}
             onRestart={() => startPairing(target)}
             restarting={!!starting}
-            onBack={() => setStep('find')}
+            onBack={() => setStep(STEP.FIND)}
             onPaired={(d) => {
               setDevice(d);
-              setStep('name');
+              setStep(STEP.NAME);
             }}
           />
         )}
-        {step === 'name' && device && (
+        {step === STEP.NAME && device && isSwitchBoard(device) && (
+          <NameLightsStep
+            device={device}
+            onDone={(names) => {
+              setAddedLights(names);
+              setStep(STEP.DONE);
+            }}
+          />
+        )}
+        {step === STEP.NAME && device && !isSwitchBoard(device) && (
           <NameStep
             device={device}
             onDone={(d) => {
               setDevice(d);
-              setStep('done');
+              setStep(STEP.DONE);
             }}
           />
         )}
-        {step === 'done' && device && (
+        {step === STEP.DONE && device && addedLights && (
+          <div role="status" className="add-done">
+            <span className="success-mark">
+              <Check size={36} strokeWidth={2.5} aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="step-title">{plural(addedLights.length, 'light')} added</h2>
+              <p className="step-text">
+                {joinNames(addedLights)} {addedLights.length === 1 ? 'is' : 'are'} now in Lights.
+              </p>
+            </div>
+            <Button variant="primary" block onClick={() => navigate('/lights')} data-autofocus style={{ marginTop: 8 }}>
+              Open Lights
+            </Button>
+            <Button variant="secondary" block onClick={close}>
+              Back to dashboard
+            </Button>
+          </div>
+        )}
+        {step === STEP.DONE && device && !addedLights && (
           <div role="status" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 16, padding: '16px 0 4px' }}>
             <span className="success-mark">
               <Check size={36} strokeWidth={2.5} aria-hidden="true" />
@@ -102,10 +139,10 @@ export function AddDevice() {
 function Stepper({ current }) {
   return (
     <ol className="stepper" aria-label="Progress">
-      {STEPS.map((label, i) => {
+      {STEPS.map(({ id, label }, i) => {
         const state = i < current ? 'done' : i === current ? 'current' : '';
         return (
-          <li key={label} className={i < STEPS.length - 1 ? 'grow' : ''} aria-current={i === current ? 'step' : undefined}>
+          <li key={id} className={i < STEPS.length - 1 ? 'grow' : ''} aria-current={i === current ? 'step' : undefined}>
             <span className={`step-dot ${state}`}>{i < current ? <Check size={14} strokeWidth={3} aria-label="done" /> : i + 1}</span>
             <span className={`step-label ${i === current ? 'current' : ''}`}>{label}</span>
             {i < STEPS.length - 1 && <span className={`step-line ${i < current ? 'done' : ''}`} aria-hidden="true" />}
@@ -142,8 +179,10 @@ function FindStep({ onPick, starting, error, setError }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div>
-        <h2 className="step-title">Find your clock</h2>
-        <p className="step-text">Make sure your clock is connected to your home Wi-Fi.</p>
+        <h2 className="step-title">Find your device</h2>
+        <p className="step-text">
+          Clocks and smart switches on your home Wi-Fi show up here. The type is detected automatically.
+        </p>
       </div>
 
       {error && <Banner>{error}</Banner>}
@@ -180,7 +219,7 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
           </span>
         </div>
         <span className="muted" style={{ fontSize: 14 }}>
-          Looking for clocks on this network…
+          Looking for devices on this network…
         </span>
       </div>
     );
@@ -189,11 +228,11 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
   if (found.length === 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h3 style={{ fontSize: 17, fontWeight: 600 }}>No clocks found on this network</h3>
+        <h3 style={{ fontSize: 17, fontWeight: 600 }}>No devices found on this network</h3>
         <ul className="tips">
-          <li>Is your computer on the same Wi-Fi as the clock?</li>
-          <li>Does the clock show the connected icon?</li>
-          <li>Restart the clock and wait 30 seconds.</li>
+          <li>Is your computer on the same Wi-Fi as the device?</li>
+          <li>Does the clock show the connected icon, or the switch its steady light?</li>
+          <li>Restart the device and wait 30 seconds.</li>
         </ul>
         <div className="step-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button variant="primary" onClick={onScan}>
@@ -211,7 +250,7 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
         <span className="label" role="status">
-          {found.length} {found.length === 1 ? 'clock' : 'clocks'} found
+          {plural(found.length, 'device')} found
         </span>
         <button type="button" className="linkbtn" onClick={onScan} disabled={scanning}>
           {scanning ? 'Scanning…' : 'Scan again'}
@@ -220,11 +259,14 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
       <ul className="found-list">
         {found.map((f) => (
           <li key={f.id}>
-            <span className="found-icon">
-              <Clock3 size={20} aria-hidden="true" />
+            <span className={`found-icon ${f.type === DEVICE_TYPE.SWITCH ? 'switch' : ''}`}>
+              {f.type === DEVICE_TYPE.SWITCH ? <Lightbulb size={20} aria-hidden="true" /> : <Clock3 size={20} aria-hidden="true" />}
             </span>
             <span className="found-meta">
-              <span className="n">{f.name || f.hostname || 'Clock'}</span>
+              <span className="n">
+                {f.name || f.hostname || 'Clock'}
+                <TypeBadge device={f} />
+              </span>
               <span className="s num">
                 ID {f.id} · {f.host}
               </span>
@@ -237,7 +279,7 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
               <Button
                 variant="secondary"
                 style={{ minHeight: 40 }}
-                onClick={() => onPick({ host: f.host, name: f.name, id: f.id })}
+                onClick={() => onPick({ host: f.host, name: f.name, id: f.id, type: f.type })}
                 loading={starting === f.host}
                 disabled={!!starting}
                 aria-label={`Add ${f.name || 'clock'} ${f.id}`}
@@ -275,7 +317,7 @@ function AddByIpForm({ onPick, starting }) {
       const info = await probe.mutateAsync(host);
       if (info.paired_here) setError(`${info.name || 'This clock'} is already in your devices.`);
       else if (info.supported === false) setError(`This device (${info.type}) is not supported.`);
-      else onPick({ host: info.host || host, name: info.name, id: info.id });
+      else onPick({ host: info.host || host, name: info.name, id: info.id, type: info.type });
     } catch (err) {
       setError(probeErrorText(err, host));
     }
@@ -317,15 +359,17 @@ function WifiHelp() {
   return (
     <>
       <button type="button" className="linkbtn quiet" style={{ alignSelf: 'flex-start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        Clock not connected to Wi-Fi yet?
+        Device not on Wi-Fi yet?
       </button>
       {open && (
         <ol className="help-steps">
           <li>
-            Hold the clock&apos;s button until the screen shows <strong>SETUP</strong>.
+            Clock: hold its button until the screen shows <strong>SETUP</strong>. Switch: hold its button until
+            the light blinks fast.
           </li>
           <li>
-            On your phone, join the Wi-Fi network named <strong>ClockStation-XXXX</strong>.
+            On your phone, join the Wi-Fi network named <strong>ClockStation-XXXX</strong> or{' '}
+            <strong>SmartSwitch-XXXX</strong>.
           </li>
           <li>Choose your home Wi-Fi in the page that opens, then come back here.</li>
         </ol>
@@ -382,13 +426,18 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
     onRestart();
   };
 
-  const name = target?.name || 'your clock';
+  const isSwitch = target?.type === DEVICE_TYPE.SWITCH;
+  const name = isSwitch ? target.id : target?.name || 'your clock';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div>
         <h2 className="step-title">Pair {name}</h2>
-        <p className="step-text">Enter the 6-digit code shown on your clock.</p>
+        <p className="step-text">
+          {isSwitch
+            ? "Press the button on the switch board. Its light blinks and the 6-digit code appears on the board's setup page and on its label."
+            : 'Enter the 6-digit code shown on your clock.'}
+        </p>
       </div>
 
       {locked && (
@@ -408,7 +457,7 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
           </span>
           <div style={{ fontSize: 16, fontWeight: 600 }}>Code expired</div>
           <div className="muted" style={{ fontSize: 14 }}>
-            Ask the clock for a fresh 6-digit code.
+            Ask the {isSwitch ? 'switch' : 'clock'} for a fresh 6-digit code.
           </div>
           <Button variant="primary" onClick={restart} loading={restarting}>
             Show a new code
@@ -512,6 +561,136 @@ function NameStep({ device, onDone }) {
       <div className="step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 4 }}>
         <Button type="submit" variant="primary" loading={rename.isPending}>
           Finish
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------------- Switches ---------------- */
+
+function TypeBadge({ device }) {
+  if (device.type === DEVICE_TYPE.SWITCH) {
+    return <span className="badge badge-pairing type-badge">Switch · {plural(device.channels ?? 1, 'channel')}</span>;
+  }
+  return device.type === DEVICE_TYPE.CLOCK ? <span className="badge type-badge">Clock</span> : null;
+}
+
+const joinNames = (names) =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/** "Switch 2" is the name the backend gives a fresh channel; show it as an empty field. */
+const isDefaultName = (light) => light.name === `Switch ${light.channel}`;
+
+const BLINK_MS = 2500;
+
+/** Step 3 for a switch board: a name and a room for each of its channels. */
+function NameLightsStep({ device, onDone }) {
+  const toast = useToast();
+  const { data: allLights, isPending, isError, refetch } = useLights();
+  const update = useUpdateLight();
+  const identify = useIdentifyLight();
+  const lights = (allLights ?? []).filter((l) => l.device_id === device.id).sort((a, b) => a.channel - b.channel);
+  const [drafts, setDrafts] = useState({}); // id → {name, room}
+  const [blinking, setBlinking] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const blinkTimer = useRef(null);
+  useEffect(() => () => clearTimeout(blinkTimer.current), []);
+
+  const draft = (l) => drafts[l.id] ?? { name: isDefaultName(l) ? '' : l.name, room: l.room || ROOMS[0] };
+  const setDraft = (l, patch) => setDrafts((d) => ({ ...d, [l.id]: { ...draft(l), ...patch } }));
+
+  const test = (l) => {
+    clearTimeout(blinkTimer.current);
+    setBlinking(l.id);
+    blinkTimer.current = setTimeout(() => setBlinking(null), BLINK_MS);
+    identify.mutate(l.id, {
+      onError: (err) => {
+        setBlinking(null);
+        toast.error(`Couldn't test the switch — ${describeSwitchError(err)}`);
+      },
+    });
+  };
+
+  const finish = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    const final = lights.map((l) => ({ light: l, name: draft(l).name.trim() || l.name, room: draft(l).room || null }));
+    const changed = final.filter(({ light, name, room }) => name !== light.name || room !== (light.room || null));
+    const results = await Promise.allSettled(changed.map(({ light, name, room }) => update.mutateAsync({ id: light.id, name, room })));
+    const failed = results.find((r) => r.status === 'rejected');
+    // The board is paired either way; names can be changed later on Lights.
+    if (failed) toast.error(`Couldn't name every light — ${describeSwitchError(failed.reason)}`);
+    setSaving(false);
+    onDone(final.map((f) => f.name));
+  };
+
+  const count = plural(lights.length || device.channels || 1, 'switch', 'switches');
+
+  return (
+    <form onSubmit={finish} style={{ display: 'flex', flexDirection: 'column', gap: 18 }} noValidate>
+      <div>
+        <h2 className="step-title">Name your lights</h2>
+        <p className="step-text">
+          This board has <strong style={{ color: 'var(--text)' }}>{count}</strong>. Press Test to see which light it
+          controls. {lights.length === 1 ? 'It is' : 'All are'} added to <strong style={{ color: 'var(--text)' }}>Lights</strong>.
+        </p>
+      </div>
+
+      {isPending ? (
+        <Skeleton height={190} radius={16} />
+      ) : isError ? (
+        <Banner>
+          Couldn&apos;t load the switches.{' '}
+          <button type="button" className="linkbtn" onClick={() => refetch()}>
+            Try again
+          </button>
+        </Banner>
+      ) : (
+        lights.map((l, i) => {
+          const d = draft(l);
+          const isBlinking = blinking === l.id;
+          return (
+            <div key={l.id} className="channel">
+              <div className="channel-head">
+                <span className="label">Switch {l.channel}</span>
+                <Button className="btn-sm" onClick={() => test(l)} aria-label={`Test switch ${l.channel}`}>
+                  <span className={`blink-dot ${isBlinking ? 'on' : ''}`} aria-hidden="true" />
+                  {isBlinking ? 'Blinking…' : 'Test'}
+                </Button>
+              </div>
+              <div className="channel-fields">
+                <TextField
+                  label="Name"
+                  value={d.name}
+                  maxLength={DEVICE_NAME_MAX}
+                  placeholder={`e.g. ${LIGHT_NAME_SUGGESTIONS[i % LIGHT_NAME_SUGGESTIONS.length]}`}
+                  onChange={(e) => setDraft(l, { name: e.target.value })}
+                  autoFocus={i === 0}
+                />
+                <SelectField label="Room" value={d.room} onChange={(e) => setDraft(l, { room: e.target.value })}>
+                  {ROOMS.map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </SelectField>
+              </div>
+              <div className="suggestions" aria-label={`Name ideas for switch ${l.channel}`} role="group">
+                {LIGHT_NAME_SUGGESTIONS.filter((s) => s !== d.name)
+                  .slice(0, 3)
+                  .map((s) => (
+                    <button key={s} type="button" className="chip" onClick={() => setDraft(l, { name: s })}>
+                      {s}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          );
+        })
+      )}
+
+      <div className="step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 4 }}>
+        <Button type="submit" variant="primary" loading={saving} disabled={isPending || isError}>
+          Add {plural(lights.length || device.channels || 1, 'light')}
         </Button>
       </div>
     </form>

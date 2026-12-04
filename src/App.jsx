@@ -8,6 +8,7 @@ import { SignIn, SignUp } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { AddDevice } from './pages/AddDevice';
 import { DeviceDetail } from './pages/DeviceDetail';
+import { Lights } from './pages/Lights';
 
 function RequireAuth() {
   const { data: user, isPending, isError, error, refetch } = useUser();
@@ -65,6 +66,7 @@ export function App() {
             <Route path="devices/add" element={<AddDevice />} />
           </Route>
           <Route path="/devices/:id" element={<DeviceDetail />} />
+          <Route path="/lights" element={<Lights />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import { renderWithProviders } from '../test/utils';
-import { makeDevice, unreachableError, validationError } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, unreachableError, validationError } from '../test/fixtures';
 import { AddDevice } from './AddDevice';
 
 vi.mock('../api/endpoints');
@@ -39,7 +39,7 @@ async function typeCode(code) {
 describe('AddDevice — find', () => {
   it('scans on open and lists found clocks', async () => {
     setup({ found: [FOUND] });
-    expect(await screen.findByText('1 clock found')).toBeInTheDocument();
+    expect(await screen.findByText('1 device found')).toBeInTheDocument();
     expect(screen.getByText('ID a1b2 · 192.168.1.57')).toBeInTheDocument();
     expect(api.scan).toHaveBeenCalledTimes(1);
   });
@@ -137,7 +137,7 @@ describe('AddDevice — pair', () => {
   it('goes back to find', async () => {
     await reachPairStep();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(await screen.findByRole('heading', { name: 'Find your clock' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Find your device' })).toBeInTheDocument();
   });
 });
 
@@ -185,5 +185,61 @@ describe('AddDevice — name and finish', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
     expect(await screen.findByText("Couldn't rename — Clock didn't respond")).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Clock A is ready' })).toBeInTheDocument();
+  });
+});
+
+describe('AddDevice — smart switch', () => {
+  const SWITCH = { id: 'SW-9A31', name: 'Smart switch', host: '192.168.1.78', type: 'switch', channels: 2 };
+
+  async function reachLightsStep() {
+    setup({ found: [SWITCH, { ...FOUND, type: 'clock' }] });
+    api.pairStart.mockResolvedValue({ expires_in: 120 });
+    api.pairConfirm.mockResolvedValue(makeBoard({ id: 'SW-9A31', name: 'Smart switch' }));
+    api.lights.mockResolvedValue([
+      makeLight({ id: 'l1', device_id: 'SW-9A31', channel: 1, name: 'Switch 1', room: null }),
+      makeLight({ id: 'l2', device_id: 'SW-9A31', channel: 2, name: 'Switch 2', room: null }),
+    ]);
+    expect(await screen.findByText('Switch · 2 channels')).toBeInTheDocument();
+    expect(screen.getByText('Clock')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Add Smart switch SW-9A31' }));
+    expect(await screen.findByRole('heading', { name: 'Pair SW-9A31' })).toBeInTheDocument();
+    await typeCode('482913');
+    await screen.findByRole('heading', { name: 'Name your lights' });
+  }
+
+  it('names each switch, picks rooms and opens Lights', async () => {
+    await reachLightsStep();
+    api.updateLight.mockImplementation((id, patch) => Promise.resolve(makeLight({ id, ...patch })));
+    api.identifyLight.mockResolvedValue({});
+
+    const [first, second] = await screen.findAllByRole('textbox', { name: 'Name' });
+    expect(first).toHaveValue('');
+    await userEvent.type(first, 'Ceiling');
+    await userEvent.click(within(screen.getByRole('group', { name: 'Name ideas for switch 2' })).getByRole('button', { name: 'Reading lamp' }));
+    expect(second).toHaveValue('Reading lamp');
+    await userEvent.selectOptions(screen.getAllByRole('combobox', { name: 'Room' })[1], 'Bedroom');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Test switch 1' }));
+    expect(api.identifyLight.mock.calls[0][0]).toBe('l1');
+    expect(screen.getByText('Blinking…')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add 2 lights' }));
+    expect(await screen.findByRole('heading', { name: '2 lights added' })).toBeInTheDocument();
+    expect(screen.getByText('Ceiling and Reading lamp are now in Lights.')).toBeInTheDocument();
+    expect(api.updateLight.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+      ['l1', { name: 'Ceiling', room: 'Living room' }],
+      ['l2', { name: 'Reading lamp', room: 'Bedroom' }],
+    ]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open Lights' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/lights');
+  });
+
+  it('keeps default names for empty fields and still finishes when naming fails', async () => {
+    await reachLightsStep();
+    api.updateLight.mockRejectedValue(unreachableError());
+    await userEvent.click(await screen.findByRole('button', { name: 'Add 2 lights' }));
+    expect(await screen.findByText("Couldn't name every light — Switch didn't respond")).toBeInTheDocument();
+    expect(screen.getByText('Switch 1 and Switch 2 are now in Lights.')).toBeInTheDocument();
   });
 });

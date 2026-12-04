@@ -22,9 +22,11 @@ export function AppShell() {
     },
   });
 
-  // Device detail has its own app bar on phones (back · name · settings), so the global bar steps aside there.
+  // Device detail and Lights have their own app bar on phones (back · title · action), so the global bar
+  // steps aside there.
   const detail = useMatch('/devices/:id');
-  const ownBar = !!detail && detail.params.id !== 'add';
+  const lights = useMatch('/lights');
+  const ownBar = (!!detail && detail.params.id !== 'add') || !!lights;
 
   return (
     <>

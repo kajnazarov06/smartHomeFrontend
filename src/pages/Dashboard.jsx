@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { useDevices } from '../hooks/useDevices';
+import { useLights } from '../hooks/useLights';
+import { isSwitchBoard, plural, withBoards } from '../lib/lights';
+import { LightsCard, LightsCardSkeleton } from '../components/lights';
 import { DeviceCard, DeviceGridSkeleton } from '../components/device';
 import { Button } from '../components/ui';
 import { describeError } from '../api/client';
@@ -25,19 +28,25 @@ export function Dashboard() {
     return () => clearTimeout(t);
   }, [highlight]);
 
-  const online = devices?.filter((d) => d.online).length ?? 0;
-  const noun = (n) => (n === 1 ? 'device' : 'devices');
+  // Switch boards don't get cards: their lights share one Lights card.
+  const boards = devices?.filter(isSwitchBoard) ?? [];
+  const others = devices?.filter((d) => !isSwitchBoard(d)) ?? [];
+  const lightsQ = useLights({ enabled: boards.length > 0 });
+  const lights = withBoards(lightsQ.data ?? [], boards);
+  const online = others.filter((d) => d.online).length;
+  const summary = [
+    others.length > 0 && `${plural(others.length, 'device')} · ${online} online`,
+    boards.length > 0 && lightsQ.data && `${plural(lights.length, 'light')} on ${plural(boards.length, 'switch board')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <main className="container page">
       <div className="page-head">
         <div>
           <h1 className="page-title">My devices</h1>
-          {devices && devices.length > 0 && (
-            <p className="page-sub">
-              {devices.length} {noun(devices.length)} · {online} online
-            </p>
-          )}
+          {summary && <p className="page-sub">{summary}</p>}
         </div>
         {(!devices || devices.length > 0) && (
           <Link to="/devices/add" className="btn btn-primary add-btn">
@@ -63,7 +72,8 @@ export function Dashboard() {
         <EmptyDashboard />
       ) : (
         <div className="grid">
-          {devices.map((d) => (
+          {boards.length > 0 && (lightsQ.data ? <LightsCard lights={lights} /> : lightsQ.isError ? null : <LightsCardSkeleton />)}
+          {others.map((d) => (
             <DeviceCard key={d.id} device={d} highlighted={d.id === highlight} />
           ))}
         </div>
@@ -86,7 +96,7 @@ function EmptyDashboard() {
       </svg>
       <div>
         <div className="empty-title">No devices yet</div>
-        <div className="empty-text">Add a clock on your home Wi-Fi to see it here.</div>
+        <div className="empty-text">Add a clock or a smart switch on your home Wi-Fi to see it here.</div>
       </div>
       <Link to="/devices/add" className="btn btn-primary">
         <Plus size={18} aria-hidden="true" />

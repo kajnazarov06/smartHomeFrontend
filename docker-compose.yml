@@ -25,6 +25,7 @@ services:
       BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-nginx:80}
       REVERB_UPSTREAM: ${REVERB_UPSTREAM:-reverb:8080}
       REVERB_APP_KEY: ${REVERB_APP_KEY:?set REVERB_APP_KEY in .env (same value as the backend)}
+      MOCK_SWITCHES: ${MOCK_SWITCHES:-false}
     networks: [backend]
 
   dev:
@@ -41,6 +42,7 @@ services:
       BACKEND_URL: http://${BACKEND_UPSTREAM:-nginx:80}
       REVERB_URL: http://${REVERB_UPSTREAM:-reverb:8080}
       VITE_REVERB_APP_KEY: ${REVERB_APP_KEY:?set REVERB_APP_KEY in .env (same value as the backend)}
+      VITE_MOCK_SWITCHES: ${MOCK_SWITCHES:-false}
       CHOKIDAR_USEPOLLING: "true"
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${DEV_PORT:-5173}:5173"

@@ -35,6 +35,12 @@ export const api = {
     http.put(`/api/devices/${encodeURIComponent(id)}/alarms/${alarmId}`, patch).then(unwrap),
   deleteAlarm: (id, alarmId) => http.delete(`/api/devices/${encodeURIComponent(id)}/alarms/${alarmId}`),
 
+  // Lights: one per switch-board channel (proposed contract, served by mockSwitches.js for now)
+  lights: () => http.get('/api/lights').then(unwrap),
+  updateLight: (id, patch) => http.patch(`/api/lights/${encodeURIComponent(id)}`, patch).then(unwrap),
+  allLightsOff: () => http.post('/api/lights/off', {}).then(unwrap),
+  identifyLight: (id) => http.post(`/api/lights/${encodeURIComponent(id)}/identify`, {}),
+
   // Discovery & pairing
   discovery: () => http.get('/api/discovery').then(data),
   scan: () => http.post('/api/discovery/scan', {}),

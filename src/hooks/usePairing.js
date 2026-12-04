@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/endpoints';
 import { storeDevice } from './useDevices';
 import { qk } from './keys';
+import { isSwitchBoard } from '../lib/lights';
 
 /** How long a LAN scan may take before the UI stops showing "scanning". */
 export const SCAN_TIMEOUT = 12_000;
@@ -56,6 +57,8 @@ export function usePairConfirm() {
       storeDevice(qc, device);
       qc.invalidateQueries({ queryKey: qk.devices });
       qc.invalidateQueries({ queryKey: qk.discovery });
+      // A switch board brings its lights with it.
+      if (isSwitchBoard(device)) qc.invalidateQueries({ queryKey: qk.lights });
     },
   });
 }

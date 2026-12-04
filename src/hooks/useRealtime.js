@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getEcho } from '../lib/echo';
 import { connection } from '../lib/connection';
 import { patchDeviceCache } from './useDevices';
+import { patchLights } from './useLights';
 import { qk } from './keys';
 
 /**
@@ -46,6 +47,9 @@ export function useRealtime(userId, { onAlarmRinging } = {}) {
           scanned_at: new Date().toISOString(),
           finishedAt: Date.now(),
         }));
+      })
+      .listen('.light.state', ({ light }) => {
+        if (light?.id) patchLights(qc, (l) => l.id === light.id, (l) => ({ ...l, ...light }));
       })
       .listen('.alarm.ringing', (payload) => ringRef.current?.(payload));
 

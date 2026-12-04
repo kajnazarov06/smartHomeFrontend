@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AlarmClock, Droplet, Thermometer } from 'lucide-react';
 import { useNow } from '../lib/useNow';
+import { CAP } from '../lib/deviceTypes';
 import {
   describeNextAlarm,
   deviceTz,
@@ -24,8 +25,8 @@ export function ClockDisplay({ tz, size = 'card', showDate = false }) {
 }
 
 const SENSORS = {
-  temperature: { icon: Thermometer, label: 'Temperature', unit: '°C', spoken: 'degrees', cls: 'c-temp', digits: 1, key: 'temperature_c' },
-  humidity: { icon: Droplet, label: 'Humidity', unit: '%', spoken: 'percent humidity', cls: 'c-hum', digits: 0, key: 'humidity_pct' },
+  [CAP.TEMPERATURE]: { icon: Thermometer, label: 'Temperature', unit: '°C', spoken: 'degrees', cls: 'c-temp', digits: 1, key: 'temperature_c' },
+  [CAP.HUMIDITY]: { icon: Droplet, label: 'Humidity', unit: '%', spoken: 'percent humidity', cls: 'c-hum', digits: 0, key: 'humidity_pct' },
 };
 
 /** kind: temperature | humidity; size: sm (card) | lg (detail). */
@@ -71,7 +72,7 @@ export function sensorValue(device, kind) {
 
 export function hasCap(device, cap) {
   const caps = device?.capabilities ?? [];
-  return caps.length === 0 ? cap === 'clock' || cap === 'alarm' : caps.includes(cap);
+  return caps.length === 0 ? cap === CAP.CLOCK || cap === CAP.ALARM : caps.includes(cap);
 }
 
 export function DeviceCard({ device, highlighted = false }) {
@@ -86,7 +87,7 @@ export function DeviceCard({ device, highlighted = false }) {
   const summary = [
     device.name,
     online ? 'online' : `offline, last seen ${timeAgo(device.last_seen_at, now)}`,
-    hasCap(device, 'clock') ? formatClock(now, tz) : null,
+    hasCap(device, CAP.CLOCK) ? formatClock(now, tz) : null,
     ...sensors.map((k) => {
       const v = sensorValue(device, k);
       return v == null ? null : `${formatNumber(v, SENSORS[k].digits)} ${SENSORS[k].spoken}`;
@@ -109,7 +110,7 @@ export function DeviceCard({ device, highlighted = false }) {
       </div>
 
       <div className={`dcard-body ${online ? '' : 'dimmed'}`}>
-        {hasCap(device, 'clock') && <ClockDisplay tz={tz} size="card" />}
+        {hasCap(device, CAP.CLOCK) && <ClockDisplay tz={tz} size="card" />}
         {sensors.length > 0 && (
           <div className="sensors">
             {sensors.map((k) => (
@@ -122,7 +123,7 @@ export function DeviceCard({ device, highlighted = false }) {
       <div className="dcard-foot">
         {!online ? (
           <>Last seen {timeAgo(device.last_seen_at, now)}</>
-        ) : hasCap(device, 'alarm') ? (
+        ) : hasCap(device, CAP.ALARM) ? (
           <>
             <AlarmClock size={16} strokeWidth={1.75} aria-hidden="true" />
             {next ? (

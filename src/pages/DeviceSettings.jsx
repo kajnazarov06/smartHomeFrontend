@@ -5,6 +5,9 @@ import { useRemoveDevice, useUpdateSettings } from '../hooks/useDevices';
 import { useAlarms } from '../hooks/useAlarms';
 import { describeError, fieldErrors } from '../api/client';
 import { utcOffsetLabel } from '../lib/format';
+import { isSwitchBoard } from '../lib/lights';
+import { CAP } from '../lib/deviceTypes';
+import { hasCap } from '../components/device';
 import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
 import { ConfirmDialog, SidePanel } from '../components/Modal';
 import { DEFAULT_SNOOZE, SnoozeSelect } from '../components/alarms';
@@ -28,7 +31,10 @@ export function DeviceSettings({ device, onClose }) {
   const run = useToastMutate();
   const update = useUpdateSettings(device.id);
   const remove = useRemoveDevice(device.id);
-  const { data: alarmData } = useAlarms(device.id);
+  const isClock = hasCap(device, CAP.CLOCK);
+  const { data: alarmData } = useAlarms(hasCap(device, CAP.ALARM) ? device.id : null);
+  const noun = isSwitchBoard(device) ? 'switch' : 'clock';
+  const home = isSwitchBoard(device) ? '/lights' : '/';
 
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const initial = {
@@ -74,7 +80,7 @@ export function DeviceSettings({ device, onClose }) {
       {
         onSuccess: () => {
           toast.success(`${device.name} removed`);
-          navigate('/', { replace: true });
+          navigate(home, { replace: true });
         },
         onError: (err) => {
           if (err.code === 'device_unreachable') setUnreachable(true);
@@ -103,7 +109,7 @@ export function DeviceSettings({ device, onClose }) {
       }
     >
       {!device.online && (
-        <Banner tone="info">The clock is offline. Settings can be saved once it&apos;s back online.</Banner>
+        <Banner tone="info">The {noun} is offline. Settings can be saved once it&apos;s back online.</Banner>
       )}
       <TextField
         label="Name"
@@ -115,6 +121,8 @@ export function DeviceSettings({ device, onClose }) {
         }}
         error={nameError}
       />
+      {isClock && (
+        <>
       <SelectField label="Time zone" value={form.tz} onChange={set('tz')}>
         {zones.map((z) => (
           <option key={z} value={z}>
@@ -148,10 +156,16 @@ export function DeviceSettings({ device, onClose }) {
         </div>
       </div>
       <SnoozeSelect label="Default snooze" value={form.snooze_min} onChange={(v) => setForm({ ...form, snooze_min: v })} />
+        </>
+      )}
 
       <section className="danger-zone" aria-labelledby="st-danger">
         <h2 id="st-danger">Danger zone</h2>
-        <p>Removing the clock deletes its alarms and history from this app. You&apos;ll need to pair it again to use it.</p>
+        <p>
+          {isSwitchBoard(device)
+            ? `Removing the switch deletes its ${device.channels === 1 ? 'light' : 'lights'} from this app. You'll need to pair it again to use it.`
+            : "Removing the clock deletes its alarms and history from this app. You'll need to pair it again to use it."}
+        </p>
         <Button variant="danger-outline" onClick={() => setConfirming(true)}>
           <Trash2 size={18} aria-hidden="true" />
           Remove device
@@ -161,7 +175,7 @@ export function DeviceSettings({ device, onClose }) {
       {confirming && (
         <ConfirmDialog
           destructive
-          title={unreachable ? "Clock didn't respond" : `Remove ${device.name}?`}
+          title={unreachable ? `${noun === 'switch' ? 'Switch' : 'Clock'} didn't respond` : `Remove ${device.name}?`}
           icon={<Trash2 size={22} />}
           confirmLabel={unreachable ? 'Remove anyway' : 'Remove device'}
           loading={remove.isPending}
@@ -173,8 +187,10 @@ export function DeviceSettings({ device, onClose }) {
         >
           <p>
             {unreachable
-              ? 'The app could not tell the clock to forget it. If you remove it anyway, the clock keeps its old pairing until you factory-reset it (hold the button for 10 seconds).'
-              : `The clock will be removed from your account${alarmCount ? ` and its ${alarmCount} ${alarmCount === 1 ? 'alarm' : 'alarms'} deleted` : ''}. To use it again you'll need to pair it with a new code from the clock's screen.`}
+              ? `The app could not tell the ${noun} to forget it. If you remove it anyway, the ${noun} keeps its old pairing until you factory-reset it (hold the button for 10 seconds).`
+              : isSwitchBoard(device)
+                ? `The switch and its lights will be removed from your account. To use it again you'll need to pair it with a new code.`
+                : `The clock will be removed from your account${alarmCount ? ` and its ${alarmCount} ${alarmCount === 1 ? 'alarm' : 'alarms'} deleted` : ''}. To use it again you'll need to pair it with a new code from the clock's screen.`}
           </p>
         </ConfirmDialog>
       )}

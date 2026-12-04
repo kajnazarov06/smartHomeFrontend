@@ -22,7 +22,7 @@ export function storeDevice(qc, device) {
 }
 
 /** Live socket down → poll as a fallback (live updates normally arrive through Echo). */
-function usePollInterval(ms) {
+export function usePollInterval(ms) {
   const { socket } = useConnection();
   return socket === 'connected' ? false : ms;
 }
@@ -76,6 +76,7 @@ export function useRemoveDevice(id) {
       qc.removeQueries({ queryKey: qk.device(id) });
       qc.removeQueries({ queryKey: qk.alarms(id) });
       qc.removeQueries({ queryKey: qk.readings(id) });
+      qc.setQueryData(qk.lights, (list) => (Array.isArray(list) ? list.filter((l) => l.device_id !== id) : list));
     },
   });
 }

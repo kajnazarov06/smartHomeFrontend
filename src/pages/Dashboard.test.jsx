@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { renderWithProviders } from '../test/utils';
-import { makeDevice, unreachableError } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, unreachableError } from '../test/fixtures';
 import { Dashboard } from './Dashboard';
 
 vi.mock('../api/endpoints');
@@ -44,5 +44,30 @@ describe('Dashboard', () => {
     api.devices.mockResolvedValue([makeDevice()]);
     render({ pathname: '/', state: { highlight: 'clk-1' } });
     expect(await screen.findByText('New')).toBeInTheDocument();
+  });
+
+  it('shows one Lights card instead of switch-board cards', async () => {
+    api.devices.mockResolvedValue([makeDevice(), makeBoard()]);
+    api.lights.mockResolvedValue([
+      makeLight({ id: 'a', on: true }),
+      makeLight({ id: 'b', channel: 2, name: 'Reading lamp' }),
+    ]);
+    render();
+    expect(await screen.findByText('1 device · 1 online · 2 lights on 1 switch board')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Lights' })).toHaveAttribute('href', '/lights');
+    expect(screen.getByRole('switch', { name: 'Main room light' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText('Living room board')).not.toBeInTheDocument();
+
+    api.updateLight.mockResolvedValue(makeLight({ id: 'b', channel: 2, name: 'Reading lamp', on: true }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Reading lamp' }));
+    expect(api.updateLight.mock.calls[0].slice(0, 2)).toEqual(['b', { on: true }]);
+    expect(screen.getByText('2')).toBeInTheDocument(); // "2 of 2 on"
+  });
+
+  it('does not ask for lights when there is no switch board', async () => {
+    api.devices.mockResolvedValue([makeDevice()]);
+    render();
+    await screen.findByText('Bedroom');
+    expect(api.lights).not.toHaveBeenCalled();
   });
 });

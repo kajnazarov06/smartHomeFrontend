@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { AlarmClock, ArrowLeft, Check, CloudOff, Pencil, Plus, Settings, X } from 'lucide-react';
 import { useDevice, useRenameDevice } from '../hooks/useDevices';
 import { MAX_ALARMS, useAlarms, useDeleteAlarm, useUpdateAlarm } from '../hooks/useAlarms';
@@ -7,6 +7,8 @@ import { useReadings } from '../hooks/useReadings';
 import { useNow } from '../lib/useNow';
 import { deviceTz, timeAgo } from '../lib/format';
 import { DEVICE_NAME_MAX } from '../lib/deviceName';
+import { isSwitchBoard } from '../lib/lights';
+import { CAP } from '../lib/deviceTypes';
 import { describeError } from '../api/client';
 import { ClockDisplay, SensorTile, hasCap, sensorValue, sensorsOf } from '../components/device';
 import { HistoryChart, HistoryChartSkeleton } from '../components/HistoryChart';
@@ -38,6 +40,9 @@ export function DeviceDetail() {
     );
   }
 
+  // A switch board has no page of its own: its lights and settings live on Lights.
+  if (isSwitchBoard(device)) return <Navigate to="/lights" replace />;
+
   const online = !!device.online;
   const sensors = sensorsOf(device);
   const tz = deviceTz(device);
@@ -49,7 +54,7 @@ export function DeviceDetail() {
       <div className="split">
         <section className="card hero" aria-label="Current readings">
           <div className={online ? '' : 'dimmed'}>
-            {hasCap(device, 'clock') ? <ClockDisplay tz={tz} size="hero" showDate /> : <div className="clock clock-hero">—</div>}
+            {hasCap(device, CAP.CLOCK) ? <ClockDisplay tz={tz} size="hero" showDate /> : <div className="clock clock-hero">—</div>}
           </div>
           {!online && <OfflineNote device={device} />}
           {sensors.length > 0 && (
@@ -64,7 +69,7 @@ export function DeviceDetail() {
         {sensors.length > 0 && <History deviceId={device.id} sensors={sensors} />}
       </div>
 
-      {hasCap(device, 'alarm') && <AlarmsCard device={device} />}
+      {hasCap(device, CAP.ALARM) && <AlarmsCard device={device} />}
 
       <footer className="detail-foot">
         {device.type_label && (
@@ -192,8 +197,8 @@ function History({ deviceId, sensors }) {
       points={data}
       range={range}
       onRangeChange={setRange}
-      showTemp={sensors.includes('temperature')}
-      showHum={sensors.includes('humidity')}
+      showTemp={sensors.includes(CAP.TEMPERATURE)}
+      showHum={sensors.includes(CAP.HUMIDITY)}
     />
   );
 }

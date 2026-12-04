@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { connection } from '../lib/connection';
+import { installMockSwitches, mockSwitchesEnabled } from './mockSwitches';
 
 // Same-origin Sanctum SPA session: cookies + X-XSRF-TOKEN (axios reads the XSRF-TOKEN cookie).
 export const http = axios.create({
@@ -9,6 +10,9 @@ export const http = axios.create({
   headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
   timeout: 15000,
 });
+
+// Test data for smart switches until the backend has them (MOCK_SWITCHES=true).
+if (mockSwitchesEnabled()) installMockSwitches(http);
 
 let unauthorizedHandler = () => {};
 export function onUnauthorized(fn) {

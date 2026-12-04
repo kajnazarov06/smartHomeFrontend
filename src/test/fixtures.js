@@ -1,12 +1,13 @@
 import { ApiError } from '../api/client';
+import { CAP, DEVICE_TYPE } from '../lib/deviceTypes';
 
 export function makeDevice(overrides = {}) {
   return {
     id: 'clk-1',
     name: 'Bedroom',
-    type: 'clock',
+    type: DEVICE_TYPE.CLOCK,
     type_label: 'Bedroom clock',
-    capabilities: ['clock', 'alarm', 'temperature', 'humidity'],
+    capabilities: [CAP.CLOCK, CAP.ALARM, CAP.TEMPERATURE, CAP.HUMIDITY],
     online: true,
     last_seen_at: new Date().toISOString(),
     last_ip: '192.168.1.57',
@@ -30,3 +31,24 @@ export const unreachableError = () =>
 
 export const validationError = (errors, data = {}) =>
   new ApiError({ message: 'The given data was invalid.', status: 422, errors, data: { errors, ...data } });
+
+/** A switch board (device with the `switch` capability). */
+export function makeBoard(overrides = {}) {
+  return makeDevice({
+    id: 'SW-1',
+    name: 'Living room board',
+    type: DEVICE_TYPE.SWITCH,
+    type_label: 'Smart switch',
+    capabilities: [CAP.SWITCH],
+    channels: 2,
+    next_alarm: null,
+    state: { wifi_rssi: -50 },
+    settings: {},
+    ...overrides,
+  });
+}
+
+/** A light (one channel of a switch board). */
+export function makeLight(overrides = {}) {
+  return { id: 'SW-1-1', device_id: 'SW-1', channel: 1, name: 'Main room light', room: 'Living room', on: false, ...overrides };
+}

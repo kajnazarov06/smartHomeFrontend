@@ -76,15 +76,15 @@ export function useToast() {
 }
 
 /**
- * `run(mutation, vars, { action, success, onSuccess, onError })` calls `mutation.mutate(vars)`.
- * On error it toasts "Couldn't {action} — {reason}" with a Retry that repeats the same call, callbacks included.
+ * `run(mutation, vars, { action, success, onSuccess, onError, describe })` calls `mutation.mutate(vars)`.
+ * On error it toasts "Couldn't {action} — {reason}" (reason from `describe`, default `describeError`) with a Retry that repeats the same call, callbacks included.
  * On success it toasts `success` (if given). Run it from a component that stays mounted until the request
  * settles: TanStack drops mutate() callbacks of an unmounted component.
  */
 export function useToastMutate() {
   const toast = useToast();
   return useCallback(
-    (mutation, vars, { action, success, onSuccess, onError } = {}) => {
+    (mutation, vars, { action, success, onSuccess, onError, describe = describeError } = {}) => {
       const run = () =>
         mutation.mutate(vars, {
           onSuccess: (...args) => {
@@ -92,7 +92,7 @@ export function useToastMutate() {
             onSuccess?.(...args);
           },
           onError: (err, ...args) => {
-            toast.error(`Couldn't ${action} — ${describeError(err)}`, { retry: run });
+            toast.error(`Couldn't ${action} — ${describe(err)}`, { retry: run });
             onError?.(err, ...args);
           },
         });

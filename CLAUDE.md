@@ -32,6 +32,7 @@ docker compose stop web && docker compose --profile dev up dev   # Vite + HMR on
 | `make test` | Run the test suite once (`make test-file F=src/pages` for one file/folder, `make test-watch` to watch) |
 | `make build` | Compile check without the stack (`npx vite build` in Docker) |
 | `make check` | Tests + build |
+| `MOCK_SWITCHES=true` in `.env` | Test data for smart switches (see "Smart switches" below). Recreate the container after changing it |
 | `docker run --rm -v "$PWD":/app -w /app node:22-alpine npm install <pkg>` | Add a dependency (keeps `package-lock.json` in sync; the image uses `npm ci`) |
 
 Fake clock for testing without hardware: see `../smartHome/CLAUDE.md` ("Fake clock"). Add it by IP in the
@@ -68,11 +69,13 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | --- | --- |
 | `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `describeError()` (maps backend `code`s to user text), connection reporting |
 | `api/endpoints.js` | One function per backend route. Unwraps Laravel `{data: …}` |
+| `api/mockSwitches.js` | Test data for switches (`MOCK_SWITCHES`): an axios interceptor that answers the proposed switch API and appends fake boards to `/api/devices` and `/api/discovery`. State in localStorage; `__resetMockSwitches()` in the console restores the seed |
 | `hooks/keys.js` | `qk`: every query key. Never write a key literal elsewhere |
 | `hooks/useAuth.js` | `useUser` (`['user']`, null when signed out), `useAuthStatus`, `useLogin`, `useRegister`, `useLogout` |
 | `hooks/useDevices.js` | `useDevices`, `useDevice`, rename/settings/remove mutations, `patchDeviceCache`, `storeDevice` |
 | `hooks/useAlarms.js` | `useAlarms` → `{alarms, stale}`, optimistic create/update/delete with rollback, `MAX_ALARMS` |
 | `hooks/useReadings.js` | `useReadings(id, '24h' \| '7d')` → `[{t, temperature, humidity}]` |
+| `hooks/useLights.js` | `useLights({enabled})`, `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
 | `hooks/usePairing.js` | Add device: `useScan` (start + poll fallback, `SCAN_TIMEOUT`), `useProbe`, `usePairStart`, `usePairConfirm` |
 | `hooks/useRealtime.js` | Echo `private-users.{id}` → writes into the query cache |
 | `lib/connection.js` | Store for server reachability (+ `/up` probe while down) and socket state (`useConnection`) |
@@ -80,19 +83,23 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `lib/format.js` | Clock/date in device tz, `describeDays`, `rssiToBars`, `timeAgo`, countdowns, `describeNextAlarm` |
 | `lib/useNow.js` | One shared 1 s ticker for every clock and countdown |
 | `lib/useDismiss.js` | Close a menu/popover on outside press or Escape |
+| `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `groupByRoom`, `countOn`, `ROOMS`, `roomOptions`, `describeSwitchError` |
+| `lib/deviceTypes.js` | `DEVICE_TYPE` (`device.type` values) and `CAP` (`capabilities` values) |
 | `lib/deviceName.js` | `DEVICE_NAME_MAX`, `deviceNameError()`: the device-name rule |
 | `components/ui.jsx` | Button (variants + `loading`), IconButton, Toggle (`role="switch"`), TextField, SelectField, StatusBadge, WifiIndicator, FadeValue, Skeleton, Spinner, Banner (`tone` error/warn/info), BrandName, AuthLogo |
 | `components/Modal.jsx` | Modal (bottom sheet < 768 px), SidePanel, ConfirmDialog. Escape, focus trap, focus restore |
-| `components/Toast.jsx` | `useToast()` → `success/error/info(msg, {retry})`. Success hides after 3 s. `useToastMutate()` → `run(mutation, vars, {action, success, onSuccess, onError})`: error toast "Couldn't {action} — …" with Retry |
+| `components/Toast.jsx` | `useToast()` → `success/error/info(msg, {retry})`. Success hides after 3 s. `useToastMutate()` → `run(mutation, vars, {action, success, onSuccess, onError, describe})`: error toast "Couldn't {action} — …" with Retry (`describe` defaults to `describeError`) |
 | `components/device.jsx` | ClockDisplay, SensorTile, DeviceCard (+ skeleton, DeviceGridSkeleton), `sensorsOf`, `sensorValue`, `hasCap` |
 | `components/HistoryChart.jsx` | Recharts, two Y axes, 24 h / 7 d tabs, empty + skeleton states |
 | `components/alarms.jsx` | AlarmRow (+ row menu, swipe to delete), DayPicker (ISO days + presets), TimePicker (24 h, arrows/wheel/typing), SnoozeSelect, `DEFAULT_SNOOZE` |
+| `components/lights.jsx` | LightsCard (dashboard) + skeleton, LightTile (press = toggle, pencil or long-press = rename + room), BoardRow, AllOffButton |
 | `components/PairingCodeInput.jsx` | 6 boxes: auto-advance, backspace, arrows, paste/autofill |
 | `components/AppShell.jsx` | TopBar, UserMenu, ConnectionBanner. Mounts `useRealtime` |
-| `pages/` | `Auth` (SignIn/SignUp), `Dashboard`, `AddDevice` (nested route modal), `DeviceDetail`, `AlarmEditor`, `DeviceSettings` |
+| `pages/` | `Auth` (SignIn/SignUp), `Dashboard`, `AddDevice` (nested route modal), `DeviceDetail`, `AlarmEditor`, `DeviceSettings` (fields by capability; also the switch-board panel), `Lights` |
 | `styles/global.css` | Design tokens as CSS variables on `:root` + all component classes + breakpoints |
 
-Routes: `/login`, `/register`, `/` (dashboard), `/devices/add` (modal over the dashboard), `/devices/:id`.
+Routes: `/login`, `/register`, `/` (dashboard), `/devices/add` (modal over the dashboard), `/devices/:id`, `/lights`
+(a switch board's `/devices/:id` redirects there).
 Settings and the alarm editor are local state inside Device detail, not routes.
 
 ## Conventions
@@ -101,13 +108,13 @@ Settings and the alarm editor are local state inside Device detail, not routes.
   and get data from hooks. The v2 mobile app is meant to reuse the hooks, so keep UI concerns (toasts,
   navigation) out of them: pass `onSuccess`/`onError` at the `mutate()` call site.
 - **Query keys:** `['user']`, `['auth-status']`, `['devices']`, `['device', id]`, `['alarms', id]`,
-  `['readings', id, range]`, `['discovery']`. Change a device through `patchDeviceCache`/`storeDevice` so the list
+  `['readings', id, range]`, `['discovery']`, `['lights']`. Change a device through `patchDeviceCache`/`storeDevice` so the list
   and detail stay in sync.
 - **Live data:** Echo events update the cache (`setQueryData`). Don't refetch on each push. Polling (15 s) only
   runs while the socket isn't `connected`. Event names have a leading dot: `.device.state`, `.device.status`,
-  `.discovery.finished`, `.alarm.ringing`.
+  `.discovery.finished`, `.alarm.ringing`, `.light.state` (proposed).
 - **Generic devices:** render from `type` + `capabilities` (`sensorsOf`, `sensorValue`, `hasCap`), never hard-code "clock"
-  or a state field name.
+  or a state field name. Compare types and capabilities against `DEVICE_TYPE` / `CAP`, never a string literal.
 - **Mutations with toasts:** use `useToastMutate()` from a component that stays mounted until the request
   settles (TanStack drops `mutate()` callbacks of an unmounted component). That's why the alarm editor hands
   delete to the alarms card via `onDelete`.
@@ -142,10 +149,32 @@ Settings and the alarm editor are local state inside Device detail, not routes.
 - Brief vs backend: pairing is `/api/pairing/start|confirm` (not `/api/devices/pair/*`), and settings go to
   `PUT /devices/{id}/settings`. The backend creates the device on confirm, so Add device step 2 pairs and step 3
   renames (`PATCH /devices/{id}`).
-- The room picker from the brief is not built: the backend has no room field.
+- The room picker from the brief is built for lights only (`room` on a light); clocks still have no room field.
 - `next_alarm` may be `"HH:MM"`, an ISO datetime (what `/api/devices` sends today) or an object. `describeNextAlarm` handles all three. Days are shown
   only when the object carries them.
 - The bundle is split into `react`, `charts`, `realtime` chunks (`vite.config.js`). Recharts is the bulk of it.
+
+## Smart switches (Lights) — backend not built yet
+
+Design: canvas row "Smart switches — one Lights group" (S1 dashboard card, S2 add switch, S3 Lights, S4 390 px).
+The backend has no switch support yet, so the UI runs on test data (`MOCK_SWITCHES=true`, `api/mockSwitches.js`).
+Hooks and pages already call the contract below; when the backend implements it, delete `mockSwitches.js` and
+its install line in `api/client.js`, and drop the flag.
+
+Proposed contract (move it to `../smartHome/CLAUDE.md` when it is built):
+- A switch board is a device: `type: "switch"`, `type_label`, `capabilities: ["switch"]`, `channels` (count),
+  `state.wifi_rssi`, plus the usual `online`, `last_seen_at`, `last_ip`, `fw_version`. Rename/settings/remove
+  go through the existing device routes. Discovery items carry `type` and `channels`; pairing is unchanged.
+- A light is one channel: `{id, device_id, channel, name, room, on}`. Pairing creates one per channel named
+  `Switch {n}`, `room: null`. Its online state is its board's (not stored on the light).
+- `GET /api/lights` → `{data: [light]}`. `PATCH /api/lights/{id}` `{on?, name?, room?}` → `{data: light}`;
+  `on` to an unreachable board → 503 `device_unreachable`, name/room are saved regardless (DB first).
+  `POST /api/lights/off` → `{data: [light]}` (reachable ones off). `POST /api/lights/{id}/identify` → 202 (blink).
+- Broadcast `.light.state {light}` after a change (also one made on the wall switch).
+
+UI rules: switch boards get no dashboard card; one Lights card lists the lights. `useLights` only runs while the
+user has a switch board. Use `describeSwitchError` for light errors ("Switch didn't respond").
+Mock data: pairing code `000000` is wrong, any other works; "Kitchen board" is offline.
 
 ## Tests
 
