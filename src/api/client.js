@@ -54,6 +54,18 @@ http.interceptors.response.use(
   },
 );
 
+/** `err.code` values: the backend's error codes, plus `NETWORK_ERROR` set by this client. */
+export const ERR = Object.freeze({
+  NETWORK_ERROR: 'network_error',
+  DEVICE_UNREACHABLE: 'device_unreachable',
+  DEVICE_UNAUTHORIZED: 'device_unauthorized',
+  DEVICE_REJECTED: 'device_rejected',
+  DEVICE_NOT_FOUND: 'device_not_found',
+  INVALID_PAIRING_CODE: 'invalid_pairing_code',
+  PAIRING_LOCKED: 'pairing_locked',
+  UNSUPPORTED_DEVICE_TYPE: 'unsupported_device_type',
+});
+
 export class ApiError extends Error {
   constructor({ message, status, code, errors, data, retryAfter }) {
     super(message);
@@ -70,7 +82,7 @@ function toApiError(error) {
     return new ApiError({
       message: "Can't reach the local server",
       status: 0,
-      code: 'network_error',
+      code: ERR.NETWORK_ERROR,
     });
   }
   const { status, data = {}, headers = {} } = error.response;
@@ -101,17 +113,17 @@ export function fieldErrors(err) {
 export function describeError(err, fallback = 'Something went wrong') {
   if (!err) return fallback;
   switch (err.code) {
-    case 'network_error':
+    case ERR.NETWORK_ERROR:
       return "Can't reach the local server";
-    case 'device_unreachable':
+    case ERR.DEVICE_UNREACHABLE:
       return "Clock didn't respond";
-    case 'device_unauthorized':
+    case ERR.DEVICE_UNAUTHORIZED:
       return 'Clock rejected the app — pair it again';
-    case 'device_rejected':
+    case ERR.DEVICE_REJECTED:
       return err.message || 'Clock rejected the change';
-    case 'unsupported_device_type':
+    case ERR.UNSUPPORTED_DEVICE_TYPE:
       return 'This device type is not supported';
-    case 'pairing_locked':
+    case ERR.PAIRING_LOCKED:
       return 'Too many attempts';
     default:
       return err.message || fallback;

@@ -1,4 +1,4 @@
-import { describeError } from '../api/client';
+import { ERR, describeError } from '../api/client';
 import { CAP } from './deviceTypes';
 
 // Lights are the channels of switch boards. A board is a device with the `switch` capability; a light
@@ -47,4 +47,4 @@ export const lightNameError = (name) => (name.trim() ? null : 'Give this light a
 
 /** Error text for a light or switch board: the backend's unreachable code reads "Clock…" elsewhere. */
 export const describeSwitchError = (err) =>
-  err?.code === 'device_unreachable' ? "Switch didn't respond" : describeError(err);
+  err?.code === ERR.DEVICE_UNREACHABLE ? "Switch didn't respond" : describeError(err);

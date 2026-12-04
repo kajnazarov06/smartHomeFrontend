@@ -81,9 +81,8 @@ function useSwipeReveal(enabled) {
   const rowRef = useRef(null); // the whole row, Delete button included
   const g = useRef(null);
 
-  useEffect(() => {
-    if (!enabled) setOpen(false);
-  }, [enabled]);
+  // A disabled row closes. Adjusted during render (not in an effect), so it never paints open.
+  if (!enabled && open) setOpen(false);
 
   // Tap anywhere else closes an open row.
   useDismiss(rowRef, open, () => setOpen(false), { escape: false, touch: true });

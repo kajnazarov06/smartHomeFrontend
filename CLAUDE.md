@@ -67,14 +67,14 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 
 | Path | What |
 | --- | --- |
-| `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `describeError()` (maps backend `code`s to user text), connection reporting |
+| `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `ERR` (error codes), `describeError()` (maps backend `code`s to user text), connection reporting |
 | `api/endpoints.js` | One function per backend route. Unwraps Laravel `{data: …}` |
 | `api/mockSwitches.js` | Test data for switches (`MOCK_SWITCHES`): an axios interceptor that answers the proposed switch API and appends fake boards to `/api/devices` and `/api/discovery`. State in localStorage; `__resetMockSwitches()` in the console restores the seed |
 | `hooks/keys.js` | `qk`: every query key. Never write a key literal elsewhere |
 | `hooks/useAuth.js` | `useUser` (`['user']`, null when signed out), `useAuthStatus`, `useLogin`, `useRegister`, `useLogout` |
 | `hooks/useDevices.js` | `useDevices`, `useDevice`, rename/settings/remove mutations, `patchDeviceCache`, `storeDevice` |
 | `hooks/useAlarms.js` | `useAlarms` → `{alarms, stale}`, optimistic create/update/delete with rollback, `MAX_ALARMS` |
-| `hooks/useReadings.js` | `useReadings(id, '24h' \| '7d')` → `[{t, temperature, humidity}]` |
+| `hooks/useReadings.js` | `useReadings(id, RANGE.DAY \| RANGE.WEEK)` (`RANGE` = `'24h'`/`'7d'`) → `[{t, temperature, humidity}]` |
 | `hooks/useLights.js` | `useLights({enabled})`, `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
 | `hooks/usePairing.js` | Add device: `useScan` (start + poll fallback, `SCAN_TIMEOUT`), `useProbe`, `usePairStart`, `usePairConfirm` |
 | `hooks/useRealtime.js` | Echo `private-users.{id}` → writes into the query cache |
@@ -118,7 +118,7 @@ Settings and the alarm editor are local state inside Device detail, not routes.
 - **Mutations with toasts:** use `useToastMutate()` from a component that stays mounted until the request
   settles (TanStack drops `mutate()` callbacks of an unmounted component). That's why the alarm editor hands
   delete to the alarms card via `onDelete`.
-- **Errors:** branch on `err.code` (`device_unreachable`, `device_unauthorized`, `device_rejected`,
+- **Errors:** branch on `err.code` against `ERR.*` (`device_unreachable`, `device_unauthorized`, `device_rejected`,
   `invalid_pairing_code` + `data.attempts_left`, `pairing_locked` + `retryAfter`, `unsupported_device_type`) and on
   422 `err.errors` (`fieldErrors(err)` → `{field: first message}`). Show user text via `describeError()`.
 - **Alarms:** offline-first. The backend DB is the source of truth for user changes. A write to an unreachable

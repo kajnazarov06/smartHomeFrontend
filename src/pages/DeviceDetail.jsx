@@ -3,7 +3,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { AlarmClock, ArrowLeft, Check, CloudOff, Pencil, Plus, Settings, X } from 'lucide-react';
 import { useDevice, useRenameDevice } from '../hooks/useDevices';
 import { MAX_ALARMS, useAlarms, useDeleteAlarm, useUpdateAlarm } from '../hooks/useAlarms';
-import { useReadings } from '../hooks/useReadings';
+import { RANGE, useReadings } from '../hooks/useReadings';
 import { useNow } from '../lib/useNow';
 import { deviceTz, timeAgo } from '../lib/format';
 import { DEVICE_NAME_MAX } from '../lib/deviceName';
@@ -189,7 +189,7 @@ function DetailHeader({ device, onOpenSettings }) {
 }
 
 function History({ deviceId, sensors }) {
-  const [range, setRange] = useState('24h');
+  const [range, setRange] = useState(RANGE.DAY);
   const { data, isPending } = useReadings(deviceId, range);
   if (isPending && !data) return <HistoryChartSkeleton />;
   return (

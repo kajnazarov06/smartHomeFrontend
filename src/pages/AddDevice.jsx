@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Clock3, Lightbulb, Radar, TimerOff } from 'lucide-react';
-import { describeError } from '../api/client';
+import { ERR, describeError } from '../api/client';
 import { useRenameDevice } from '../hooks/useDevices';
 import { useIdentifyLight, useLights, useUpdateLight } from '../hooks/useLights';
 import { SCAN_TIMEOUT, usePairConfirm, usePairStart, useProbe, useScan } from '../hooks/usePairing';
@@ -46,7 +46,7 @@ export function AddDevice() {
         setPairing({ expiresAt: Date.now() + (res.expires_in ?? 120) * 1000, lockedUntil: null });
         setStep(STEP.PAIR);
       } catch (err) {
-        if (err.code === 'pairing_locked') {
+        if (err.code === ERR.PAIRING_LOCKED) {
           setTarget(t);
           setPairing({ expiresAt: null, lockedUntil: Date.now() + (err.retryAfter ?? 300) * 1000 });
           setStep(STEP.PAIR);
@@ -296,7 +296,7 @@ function ScanResults({ scanning, found, starting, onPick, onScan, onAddByIp }) {
 
 function probeErrorText(err, host) {
   if (err.status === 422 && err.errors?.host) return 'Use a local address, like 192.168.1.57 or clock-a1b2.local.';
-  if (err.code === 'device_unreachable' || err.code === 'device_not_found') return `No clock answered at ${host}.`;
+  if (err.code === ERR.DEVICE_UNREACHABLE || err.code === ERR.DEVICE_NOT_FOUND) return `No clock answered at ${host}.`;
   return describeError(err);
 }
 
@@ -406,11 +406,11 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
       onPaired(device);
     } catch (err) {
       setCode('');
-      if (err.code === 'invalid_pairing_code' || (err.status === 422 && err.data?.attempts_left != null)) {
+      if (err.code === ERR.INVALID_PAIRING_CODE || (err.status === 422 && err.data?.attempts_left != null)) {
         setWrong({ attemptsLeft: err.data?.attempts_left });
         setShakeKey((k) => k + 1);
         setTimeout(() => inputRef.current?.focus(0), 0);
-      } else if (err.code === 'pairing_locked') {
+      } else if (err.code === ERR.PAIRING_LOCKED) {
         setWrong(null);
         setPairing({ expiresAt: null, lockedUntil: Date.now() + (err.retryAfter ?? 300) * 1000 });
       } else {

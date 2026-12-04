@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Sun, SunDim, Trash2 } from 'lucide-react';
 import { useRemoveDevice, useUpdateSettings } from '../hooks/useDevices';
 import { useAlarms } from '../hooks/useAlarms';
-import { describeError, fieldErrors } from '../api/client';
+import { ERR, describeError, fieldErrors } from '../api/client';
 import { utcOffsetLabel } from '../lib/format';
 import { isSwitchBoard } from '../lib/lights';
 import { CAP } from '../lib/deviceTypes';
@@ -83,7 +83,7 @@ export function DeviceSettings({ device, onClose }) {
           navigate(home, { replace: true });
         },
         onError: (err) => {
-          if (err.code === 'device_unreachable') setUnreachable(true);
+          if (err.code === ERR.DEVICE_UNREACHABLE) setUnreachable(true);
           else toast.error(`Couldn't remove device — ${describeError(err)}`);
         },
       },

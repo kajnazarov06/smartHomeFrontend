@@ -13,6 +13,7 @@
  */
 import axios, { AxiosError } from 'axios';
 import { CAP, DEVICE_TYPE } from '../lib/deviceTypes';
+import { ERR } from './client';
 
 const STORE_KEY = 'smarthome.mock-switches.v1';
 const LATENCY = 250;
@@ -114,16 +115,16 @@ function handle(method, path, body) {
 
   if ((m = path.match(/^\/api\/lights\/([^/]+)(\/identify)?$/))) {
     const light = s.lights.find((l) => l.id === decodeURIComponent(m[1]));
-    if (!light) return fail(404, 'Not found', 'device_not_found');
+    if (!light) return fail(404, 'Not found', ERR.DEVICE_NOT_FOUND);
     const online = board(light.device_id)?.online;
     if (m[2] && method === 'post') {
-      return online ? ok(null, 202) : fail(503, "Switch didn't respond", 'device_unreachable');
+      return online ? ok(null, 202) : fail(503, "Switch didn't respond", ERR.DEVICE_UNREACHABLE);
     }
     if (method === 'patch') {
       if ('name' in body && !String(body.name ?? '').trim()) {
         return fail(422, 'The name field is required.', undefined, { errors: { name: ['The name field is required.'] } });
       }
-      if ('on' in body && !online) return fail(503, "Switch didn't respond", 'device_unreachable');
+      if ('on' in body && !online) return fail(503, "Switch didn't respond", ERR.DEVICE_UNREACHABLE);
       const next = { ...light };
       if ('on' in body) next.on = !!body.on;
       if ('name' in body) next.name = String(body.name).trim();
@@ -142,7 +143,7 @@ function handle(method, path, body) {
       return ok({ data: toDevice(b) }, b.online ? 200 : 202);
     }
     if (method === 'delete') {
-      if (!b.online && !body.force) return fail(503, "Switch didn't respond", 'device_unreachable');
+      if (!b.online && !body.force) return fail(503, "Switch didn't respond", ERR.DEVICE_UNREACHABLE);
       s.boards = s.boards.filter((x) => x.id !== b.id);
       s.lights = s.lights.filter((l) => l.device_id !== b.id);
       return ok(null, 204);
@@ -159,7 +160,7 @@ function handle(method, path, body) {
   }
   if (found && method === 'post' && path === '/api/pairing/confirm') {
     if (body.code === '000000') {
-      return fail(422, 'Wrong pairing code', 'invalid_pairing_code', { attempts_left: 4 });
+      return fail(422, 'Wrong pairing code', ERR.INVALID_PAIRING_CODE, { attempts_left: 4 });
     }
     const b = { id: found.id, name: 'Smart switch', channels: found.channels, last_ip: found.host, rssi: -58, online: true };
     s.boards.push(b);

@@ -1,14 +1,15 @@
 import { useMemo } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Skeleton } from './ui';
+import { RANGE } from '../hooks/useReadings';
 
 const RANGES = [
-  { id: '24h', label: '24 h' },
-  { id: '7d', label: '7 d' },
+  { id: RANGE.DAY, label: '24 h' },
+  { id: RANGE.WEEK, label: '7 d' },
 ];
 
 const fmtTick = (range) => (t) =>
-  new Intl.DateTimeFormat('en-GB', range === '24h' ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { weekday: 'short' }).format(t);
+  new Intl.DateTimeFormat('en-GB', range === RANGE.DAY ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { weekday: 'short' }).format(t);
 
 const fmtTip = (t) =>
   new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t);
@@ -51,7 +52,7 @@ export function HistoryChart({ points, range, onRangeChange, showTemp = true, sh
     const t = points.map((p) => p.temperature).filter((v) => v != null);
     const h = points.map((p) => p.humidity).filter((v) => v != null);
     const r = (a, d) => (a.length ? `${Math.min(...a).toFixed(d)} to ${Math.max(...a).toFixed(d)}` : 'no data');
-    return `History for the last ${range === '24h' ? '24 hours' : '7 days'}: temperature ${r(t, 1)} °C, humidity ${r(h, 0)} %`;
+    return `History for the last ${range === RANGE.DAY ? '24 hours' : '7 days'}: temperature ${r(t, 1)} °C, humidity ${r(h, 0)} %`;
   }, [points, range]);
 
   return (
