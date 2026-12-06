@@ -32,7 +32,6 @@ docker compose stop web && docker compose --profile dev up dev   # Vite + HMR on
 | `make test` | Run the test suite once (`make test-file F=src/pages` for one file/folder, `make test-watch` to watch) |
 | `make build` | Compile check without the stack (`npx vite build` in Docker) |
 | `make check` | Tests + build |
-| `MOCK_SWITCHES=true` in `.env` | Test data for smart switches (see "Smart switches" below). Recreate the container after changing it |
 | `docker run --rm -v "$PWD":/app -w /app node:22-alpine npm install <pkg>` | Add a dependency (keeps `package-lock.json` in sync; the image uses `npm ci`) |
 
 Fake clock for testing without hardware: see `../smartHome/CLAUDE.md` ("Fake clock"). Add it by IP in the
@@ -69,7 +68,6 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | --- | --- |
 | `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `ERR` (error codes), `describeError()` (maps backend `code`s to user text), connection reporting |
 | `api/endpoints.js` | One function per backend route. Unwraps Laravel `{data: …}` |
-| `api/mockSwitches.js` | Test data for switches (`MOCK_SWITCHES`): an axios interceptor that answers the proposed switch API and appends fake boards to `/api/devices` and `/api/discovery`. State in localStorage; `__resetMockSwitches()` in the console restores the seed |
 | `hooks/keys.js` | `qk`: every query key. Never write a key literal elsewhere |
 | `hooks/useAuth.js` | `useUser` (`['user']`, null when signed out), `useAuthStatus`, `useLogin`, `useRegister`, `useLogout` |
 | `hooks/useDevices.js` | `useDevices`, `useDevice`, rename/settings/remove mutations, `patchDeviceCache`, `storeDevice` |
@@ -112,7 +110,7 @@ Settings and the alarm editor are local state inside Device detail, not routes.
   and detail stay in sync.
 - **Live data:** Echo events update the cache (`setQueryData`). Don't refetch on each push. Polling (15 s) only
   runs while the socket isn't `connected`. Event names have a leading dot: `.device.state`, `.device.status`,
-  `.discovery.finished`, `.alarm.ringing`, `.light.state` (proposed).
+  `.discovery.finished`, `.alarm.ringing`, `.light.state`.
 - **Generic devices:** render from `type` + `capabilities` (`sensorsOf`, `sensorValue`, `hasCap`), never hard-code "clock"
   or a state field name. Compare types and capabilities against `DEVICE_TYPE` / `CAP`, never a string literal.
 - **Mutations with toasts:** use `useToastMutate()` from a component that stays mounted until the request
@@ -154,14 +152,13 @@ Settings and the alarm editor are local state inside Device detail, not routes.
   only when the object carries them.
 - The bundle is split into `react`, `charts`, `realtime` chunks (`vite.config.js`). Recharts is the bulk of it.
 
-## Smart switches (Lights) — backend not built yet
+## Smart switches (Lights)
 
 Design: canvas row "Smart switches — one Lights group" (S1 dashboard card, S2 add switch, S3 Lights, S4 390 px).
-The backend has no switch support yet, so the UI runs on test data (`MOCK_SWITCHES=true`, `api/mockSwitches.js`).
-Hooks and pages already call the contract below; when the backend implements it, delete `mockSwitches.js` and
-its install line in `api/client.js`, and drop the flag.
+The backend implements the contract below (`LightController`). Test without hardware with the fake switch board
+(`make fake-switch` in `../smartHome`, see its CLAUDE.md).
 
-Proposed contract (move it to `../smartHome/CLAUDE.md` when it is built):
+Contract (move it to `../smartHome/CLAUDE.md`):
 - A switch board is a device: `type: "switch"`, `type_label`, `capabilities: ["switch"]`, `channels` (count),
   `state.wifi_rssi`, plus the usual `online`, `last_seen_at`, `last_ip`, `fw_version`. Rename/settings/remove
   go through the existing device routes. Discovery items carry `type` and `channels`; pairing is unchanged.
@@ -174,7 +171,6 @@ Proposed contract (move it to `../smartHome/CLAUDE.md` when it is built):
 
 UI rules: switch boards get no dashboard card; one Lights card lists the lights. `useLights` only runs while the
 user has a switch board. Use `describeSwitchError` for light errors ("Switch didn't respond").
-Mock data: pairing code `000000` is wrong, any other works; "Kitchen board" is offline.
 
 ## Tests
 
