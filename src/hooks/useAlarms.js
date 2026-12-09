@@ -3,7 +3,7 @@ import { api } from '../api/endpoints';
 import { qk } from './keys';
 
 /** A clock stores at most this many alarms. */
-export const MAX_ALARMS = 10;
+export const MAX_ALARMS = 5;
 
 const sortAlarms = (list) => [...list].sort((a, b) => String(a.time).localeCompare(String(b.time)));
 

@@ -149,11 +149,11 @@ describe('DeviceDetail — alarms', () => {
     expect(await screen.findByText(/changes will be sent when it.s back/)).toBeInTheDocument();
   });
 
-  it('disables Add at the 10-alarm limit', async () => {
-    setup({ alarms: Array.from({ length: 10 }, (_, i) => makeAlarm({ id: i + 1, time: `0${i}:00` })) });
+  it('disables Add at the 5-alarm limit', async () => {
+    setup({ alarms: Array.from({ length: 5 }, (_, i) => makeAlarm({ id: i + 1, time: `0${i}:00` })) });
     const add = await within(alarmsCard()).findByRole('button', { name: /Add/ });
     expect(add).toBeDisabled();
-    expect(screen.getByRole('tooltip')).toHaveTextContent('A clock can store at most 10 alarms');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('A clock can store at most 5 alarms');
   });
 
   it('turns an alarm off', async () => {

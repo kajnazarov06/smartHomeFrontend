@@ -121,7 +121,7 @@ Settings and the alarm editor are local state inside Device detail, not routes.
   422 `err.errors` (`fieldErrors(err)` → `{field: first message}`). Show user text via `describeError()`.
 - **Alarms:** offline-first. The backend DB is the source of truth for user changes. A write to an unreachable
   clock answers 202 and stays `sync_status: pending` until the clock is back. Writes are optimistic and roll back
-  on error with an error toast + Retry. Alarms stay editable when the device is offline or `meta.stale`. Max 10 alarms. `days` are ISO weekdays
+  on error with an error toast + Retry. Alarms stay editable when the device is offline or `meta.stale`. Max 5 alarms in the UI (`MAX_ALARMS`; the backend allows 10). `days` are ISO weekdays
   (1 = Mon), `[]` = one-shot. Time is `"HH:MM"` 24 h.
 - **Removing a device:** a 503 `device_unreachable` offers "Remove anyway" (`?force=1`).
 - **Device time** is rendered client-side from `useNow()` in the device tz (`state.tz` → `settings.tz`), not
