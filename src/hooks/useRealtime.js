@@ -2,18 +2,22 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getEcho } from '../lib/echo';
 import { connection } from '../lib/connection';
-import { patchDeviceCache } from './useDevices';
+import { forgetDevice, patchDeviceCache } from './useDevices';
 import { patchLights } from './useLights';
 import { qk } from './keys';
 
 /**
  * Subscribes to `private-users.{id}` and writes pushed values straight into the
  * TanStack Query cache, so cards and detail update without refetching.
+ *
+ * `onAccessLost(device)` runs when the owner takes a device away from this member, before it leaves the cache.
  */
-export function useRealtime(userId, { onAlarmRinging } = {}) {
+export function useRealtime(userId, { onAlarmRinging, onAccessLost } = {}) {
   const qc = useQueryClient();
   const ringRef = useRef(onAlarmRinging);
   ringRef.current = onAlarmRinging;
+  const lostRef = useRef(onAccessLost);
+  lostRef.current = onAccessLost;
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -50,6 +54,19 @@ export function useRealtime(userId, { onAlarmRinging } = {}) {
       })
       .listen('.light.state', ({ light }) => {
         if (light?.id) patchLights(qc, (l) => l.id === light.id, (l) => ({ ...l, ...light }));
+      })
+      .listen('.device.permissions', ({ device_id, permissions }) => {
+        const known = qc.getQueryData(qk.devices)?.find((d) => d.id === device_id);
+        if (!permissions?.length) {
+          lostRef.current?.(known ?? { id: device_id });
+          forgetDevice(qc, device_id);
+        } else if (known) {
+          patchDeviceCache(qc, device_id, (d) => ({ ...d, permissions }));
+        } else {
+          // Newly shared: the list doesn't have it yet, so fetch it (and its lights).
+          qc.invalidateQueries({ queryKey: qk.devices });
+          qc.invalidateQueries({ queryKey: qk.lights });
+        }
       })
       .listen('.alarm.ringing', (payload) => ringRef.current?.(payload));
 

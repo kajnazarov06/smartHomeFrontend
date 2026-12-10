@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { renderWithProviders } from '../test/utils';
-import { makeBoard, makeDevice, makeLight, unreachableError } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, makeMember, makeOwner, unreachableError } from '../test/fixtures';
 import { Lights } from './Lights';
 
 vi.mock('../api/endpoints');
@@ -15,10 +15,10 @@ const LIGHTS = [
   makeLight({ id: 'c', device_id: 'SW-2', name: 'Kitchen ceiling', room: 'Kitchen' }),
 ];
 
-function setup({ devices = [makeDevice(), ...BOARDS], lights = LIGHTS } = {}) {
+function setup({ devices = [makeDevice(), ...BOARDS], lights = LIGHTS, user = makeOwner() } = {}) {
   api.devices.mockResolvedValue(devices);
   api.lights.mockResolvedValue(lights);
-  return renderWithProviders(<Lights />, { route: '/lights', path: '/lights' });
+  return renderWithProviders(<Lights />, { route: '/lights', path: '/lights', user });
 }
 
 describe('Lights', () => {
@@ -104,9 +104,43 @@ describe('Lights', () => {
   it('shows an error with Try again', async () => {
     api.devices.mockResolvedValue(BOARDS);
     api.lights.mockRejectedValueOnce(unreachableError()).mockResolvedValueOnce(LIGHTS);
-    renderWithProviders(<Lights />, { route: '/lights', path: '/lights' });
+    renderWithProviders(<Lights />, { route: '/lights', path: '/lights', user: makeOwner() });
     expect(await screen.findByText("Couldn't load your lights")).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('button', { name: 'Main room light, On' })).toBeInTheDocument();
+  });
+});
+
+describe('Lights — member permissions', () => {
+  it('locks lights without Control and hides rename and board settings without Settings', async () => {
+    setup({
+      user: makeMember(),
+      devices: [makeBoard({ permissions: ['view'] })],
+      lights: [makeLight({ id: 'a', on: true })],
+    });
+    const tile = await screen.findByRole('button', { name: 'Main room light, On, locked' });
+    await userEvent.click(tile);
+    expect(api.updateLight).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Rename Main room light' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Living room board settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All off' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Add switch/ })).not.toBeInTheDocument();
+  });
+
+  it('lets a member with Control switch lights', async () => {
+    setup({
+      user: makeMember(),
+      devices: [makeBoard({ permissions: ['view', 'control'] })],
+      lights: [makeLight({ id: 'a' })],
+    });
+    api.updateLight.mockResolvedValue(makeLight({ id: 'a', on: true }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Main room light, Off' }));
+    expect(api.updateLight).toHaveBeenCalledWith('a', { on: true });
+  });
+
+  it('tells a member with nothing shared that the owner adds switches', async () => {
+    setup({ user: makeMember(), devices: [] });
+    expect(await screen.findByText(/hasn't shared any switches with you yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add a switch' })).not.toBeInTheDocument();
   });
 });

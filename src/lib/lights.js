@@ -1,4 +1,4 @@
-import { ERR, describeError } from '../api/client';
+import { describeError } from '../api/client';
 import { CAP } from './deviceTypes';
 
 // Lights are the channels of switch boards. A board is a device with the `switch` capability; a light
@@ -19,8 +19,11 @@ export function withBoards(lights = [], devices = []) {
   });
 }
 
+/** A light is lit when it is on and its board is reachable. */
+export const isLit = (light) => !!(light.on && light.online);
+
 /** Lights that are on and reachable. */
-export const countOn = (lights) => lights.filter((l) => l.on && l.online).length;
+export const countOn = (lights) => lights.filter(isLit).length;
 
 /** `[{room, lights}]` in the order rooms first appear; lights without a room go last under "Other". */
 export function groupByRoom(lights) {
@@ -45,6 +48,5 @@ export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many
 
 export const lightNameError = (name) => (name.trim() ? null : 'Give this light a name.');
 
-/** Error text for a light or switch board: the backend's unreachable code reads "Clock…" elsewhere. */
-export const describeSwitchError = (err) =>
-  err?.code === ERR.DEVICE_UNREACHABLE ? "Switch didn't respond" : describeError(err);
+/** Error text for a light or switch board ("Switch didn't respond"). */
+export const describeSwitchError = (err) => describeError(err, undefined, 'switch');

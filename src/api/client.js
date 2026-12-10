@@ -60,6 +60,7 @@ export const ERR = Object.freeze({
   INVALID_PAIRING_CODE: 'invalid_pairing_code',
   PAIRING_LOCKED: 'pairing_locked',
   UNSUPPORTED_DEVICE_TYPE: 'unsupported_device_type',
+  INVITATION_INVALID: 'invitation_invalid',
 });
 
 export class ApiError extends Error {
@@ -94,6 +95,7 @@ function toApiError(error) {
 }
 
 function defaultMessage(status) {
+  if (status === 403) return "You don't have permission to do that";
   if (status === 404) return 'Not found';
   if (status === 429) return 'Too many attempts';
   if (status >= 500) return 'The server had a problem';
@@ -105,22 +107,32 @@ export function fieldErrors(err) {
   return Object.fromEntries(Object.entries(err?.errors ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
 }
 
-/** Human message for a device/backend error, tuned for the codes the backend returns. */
-export function describeError(err, fallback = 'Something went wrong') {
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "Clock didn't respond" / "Switch didn't respond": the text for `device_unreachable`. */
+export const noResponseText = (noun = 'clock') => `${capitalize(noun)} didn't respond`;
+
+/**
+ * Human message for a device/backend error, tuned for the codes the backend returns. `noun` names the device in
+ * device errors (`deviceNoun(device)`); it defaults to "clock".
+ */
+export function describeError(err, fallback = 'Something went wrong', noun = 'clock') {
   if (!err) return fallback;
   switch (err.code) {
     case ERR.NETWORK_ERROR:
       return "Can't reach the local server";
     case ERR.DEVICE_UNREACHABLE:
-      return "Clock didn't respond";
+      return noResponseText(noun);
     case ERR.DEVICE_UNAUTHORIZED:
-      return 'Clock rejected the app — pair it again';
+      return `${capitalize(noun)} rejected the app — pair it again`;
     case ERR.DEVICE_REJECTED:
-      return err.message || 'Clock rejected the change';
+      return err.message || `${capitalize(noun)} rejected the change`;
     case ERR.UNSUPPORTED_DEVICE_TYPE:
       return 'This device type is not supported';
     case ERR.PAIRING_LOCKED:
       return 'Too many attempts';
+    case ERR.INVITATION_INVALID:
+      return 'This invitation link is invalid, expired or already used';
     default:
       return err.message || fallback;
   }

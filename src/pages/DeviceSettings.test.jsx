@@ -3,12 +3,12 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { createTestQueryClient, renderWithProviders } from '../test/utils';
-import { alarmsResponse, makeAlarm, makeDevice, unreachableError, validationError } from '../test/fixtures';
+import { alarmsResponse, makeAlarm, makeDevice, makeMember, makeOwner, unreachableError, validationError } from '../test/fixtures';
 import { DeviceSettings } from './DeviceSettings';
 
 vi.mock('../api/endpoints');
 
-function setup(device = makeDevice(), alarms = [makeAlarm(), makeAlarm({ id: 2 })]) {
+function setup(device = makeDevice(), alarms = [makeAlarm(), makeAlarm({ id: 2 })], user = makeOwner()) {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(['devices'], [device]);
   queryClient.setQueryData(['device', device.id], device);
@@ -19,6 +19,7 @@ function setup(device = makeDevice(), alarms = [makeAlarm(), makeAlarm({ id: 2 }
     route: '/devices/clk-1',
     path: '/devices/:id',
     queryClient,
+    user,
   });
   return { onClose, queryClient };
 }
@@ -126,5 +127,13 @@ describe('DeviceSettings — removing', () => {
     await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(api.removeDevice).not.toHaveBeenCalled();
+  });
+});
+
+describe('DeviceSettings — member', () => {
+  it('has no danger zone: only the owner can remove a device', () => {
+    setup(makeDevice({ permissions: ['view', 'settings'] }), [], makeMember());
+    expect(nameField()).toHaveValue('Bedroom');
+    expect(screen.queryByRole('button', { name: 'Remove device' })).not.toBeInTheDocument();
   });
 });

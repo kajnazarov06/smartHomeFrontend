@@ -110,3 +110,38 @@ export function utcOffsetLabel(tz, date = new Date()) {
     return '';
   }
 }
+
+/** "10 Dec 2026, 20:36" in the browser's time zone. */
+export function formatDateTime(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+}
+
+/** "2 Dec" (adds the year when it isn't this one); "today" for today. */
+export function formatDay(iso, now = Date.now()) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return 'today';
+  const opts = { day: 'numeric', month: 'short' };
+  if (d.getFullYear() !== today.getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString('en-GB', opts);
+}
+
+/** Time left until `iso`: "21 h", "2 h 40 min", "12 min"; null once it has passed. */
+export function timeLeft(iso, now = Date.now()) {
+  const m = Math.floor((new Date(iso).getTime() - now) / 60000);
+  if (!(m >= 0)) return null;
+  if (m < 60) return `${Math.max(1, m)} min`;
+  if (m >= 180) return `${Math.round(m / 60)} h`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest === 0 ? `${h} h` : `${h} h ${rest} min`;
+}

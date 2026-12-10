@@ -59,21 +59,25 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
   add `localhost:<port>` there. Otherwise login answers 400 ("only available from the web UI") or 401.
 - Login body is `{login, password, remember}`: `login` is an email **or** username. Register sends `email`,
   `password`, `password_confirmation`.
-- `GET /api/auth/status` → `{has_users, registration_open}`. With no users, `/login` redirects to `/register`.
+- `GET /api/auth/status` → `{has_users, has_owner, registration_open}`. `registration_open` (no owner yet) → `/login`
+  redirects to `/register` (owner sign-up); otherwise `/register` redirects to `/login`. Members join only through
+  `/invite/:token` (`GET /api/auth/invitations/{token}`, then register with `invitation`; 404 `invitation_invalid` or
+  422 on `invitation` → the "can't be used" screen).
 - Any 401 (except calls marked `skipAuthRedirect`) clears `['user']`, and `RequireAuth` sends the user to `/login`.
 
 ## Code map (`src/`)
 
 | Path | What |
 | --- | --- |
-| `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `ERR` (error codes), `describeError()` (maps backend `code`s to user text), connection reporting |
+| `api/client.js` | axios instance, `ApiError {status, code, errors, data, retryAfter}`, `ERR` (error codes), `describeError(err, fallback, noun)` (maps backend `code`s to user text; `noun` names the device, default "clock"), `noResponseText(noun)`, connection reporting |
 | `api/endpoints.js` | One function per backend route. Unwraps Laravel `{data: …}` |
 | `hooks/keys.js` | `qk`: every query key. Never write a key literal elsewhere |
 | `hooks/useAuth.js` | `useUser` (`['user']`, null when signed out), `useAuthStatus`, `useLogin`, `useRegister`, `useLogout` |
 | `hooks/useDevices.js` | `useDevices`, `useDevice`, rename/settings/remove mutations, `patchDeviceCache`, `storeDevice` |
 | `hooks/useAlarms.js` | `useAlarms` → `{alarms, stale}`, optimistic create/update/delete with rollback, `MAX_ALARMS` |
 | `hooks/useReadings.js` | `useReadings(id, RANGE.DAY \| RANGE.WEEK)` (`RANGE` = `'24h'`/`'7d'`) → `[{t, temperature, humidity}]` |
-| `hooks/useLights.js` | `useLights({enabled})`, `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
+| `hooks/useLights.js` | `useLights({enabled})`, `useBoardLights(devices)` → `{boards, lights, query}` (lights joined with their boards, fetched only while there is a board), `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
+| `hooks/useHome.js` | Owner only: `useInvitations`, `useCreateInvitation` (url shown once), `useRevokeInvitation`, `useMembers`, `useSetMemberPermissions` (optimistic per device row), `useRemoveMember`, `memberPermissions` |
 | `hooks/usePairing.js` | Add device: `useScan` (start + poll fallback, `SCAN_TIMEOUT`), `useProbe`, `usePairStart`, `usePairConfirm` |
 | `hooks/useRealtime.js` | Echo `private-users.{id}` → writes into the query cache |
 | `lib/connection.js` | Store for server reachability (+ `/up` probe while down) and socket state (`useConnection`) |
@@ -81,10 +85,11 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `lib/format.js` | Clock/date in device tz, `describeDays`, `rssiToBars`, `timeAgo`, countdowns, `describeNextAlarm` |
 | `lib/useNow.js` | One shared 1 s ticker for every clock and countdown |
 | `lib/useDismiss.js` | Close a menu/popover on outside press or Escape |
-| `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `groupByRoom`, `countOn`, `ROOMS`, `roomOptions`, `describeSwitchError` |
-| `lib/deviceTypes.js` | `DEVICE_TYPE` (`device.type` values) and `CAP` (`capabilities` values) |
+| `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `groupByRoom`, `countOn`, `ROOMS`, `roomOptions`, `isLit`, `describeSwitchError` |
+| `lib/permissions.js` | `ROLE`, `PERM`, `isOwner(user)`, `can(device, perm)`, `lockHint`, `togglePermission` (View rule) |
+| `lib/deviceTypes.js` | `DEVICE_TYPE` (`device.type` values), `CAP` (`capabilities` values), `deviceNoun(device)` ("switch" / "clock" for user text) |
 | `lib/deviceName.js` | `DEVICE_NAME_MAX`, `deviceNameError()`: the device-name rule |
-| `components/ui.jsx` | Button (variants + `loading`), IconButton, Toggle (`role="switch"`), TextField, SelectField, StatusBadge, WifiIndicator, FadeValue, Skeleton, Spinner, Banner (`tone` error/warn/info), BrandName, AuthLogo |
+| `components/ui.jsx` | Button (variants + `loading`), IconButton, Toggle (`role="switch"`), TextField, SelectField, StatusBadge, WifiIndicator, FadeValue, Skeleton, Spinner, Banner (`tone` error/warn/info), EmptyState (`icon`/`media`, title, text, action, `card`), ErrorState (title + `describeError` + Try again), BrandName, AuthLogo |
 | `components/Modal.jsx` | Modal (bottom sheet < 768 px), SidePanel, ConfirmDialog. Escape, focus trap, focus restore |
 | `components/Toast.jsx` | `useToast()` → `success/error/info(msg, {retry})`. Success hides after 3 s. `useToastMutate()` → `run(mutation, vars, {action, success, onSuccess, onError, describe})`: error toast "Couldn't {action} — …" with Retry (`describe` defaults to `describeError`) |
 | `components/device.jsx` | ClockDisplay, SensorTile, DeviceCard (+ skeleton, DeviceGridSkeleton), `sensorsOf`, `sensorValue`, `hasCap` |
@@ -93,11 +98,13 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `components/lights.jsx` | LightsCard (dashboard) + skeleton, LightTile (press = toggle, pencil or long-press = rename + room), BoardRow, AllOffButton |
 | `components/PairingCodeInput.jsx` | 6 boxes: auto-advance, backspace, arrows, paste/autofill |
 | `components/AppShell.jsx` | TopBar, UserMenu, ConnectionBanner. Mounts `useRealtime` |
-| `pages/` | `Auth` (SignIn/SignUp), `Dashboard`, `AddDevice` (nested route modal), `DeviceDetail`, `AlarmEditor`, `DeviceSettings` (fields by capability; also the switch-board panel), `Lights` |
+| `components/home.jsx` | `InvitationList` (rows + inline revoke confirm) |
+| `pages/` | `Auth` (SignIn/SignUp/InviteSignUp), `Home` (members + invitations tabs), `InviteMember`, `DeviceAccess` (per-member permission grid), `Dashboard`, `AddDevice` (nested route modal), `DeviceDetail`, `AlarmEditor`, `DeviceSettings` (fields by capability; also the switch-board panel), `Lights` |
 | `styles/global.css` | Design tokens as CSS variables on `:root` + all component classes + breakpoints |
 
-Routes: `/login`, `/register`, `/` (dashboard), `/devices/add` (modal over the dashboard), `/devices/:id`, `/lights`
-(a switch board's `/devices/:id` redirects there).
+Routes: `/login`, `/register`, `/invite/:token`, `/` (dashboard), `/devices/add` (modal over the dashboard, owner),
+`/devices/:id`, `/lights` (a switch board's `/devices/:id` redirects there), `/home` (owner; `?tab=invitations`).
+Owner-only routes sit under `RequireOwner` in `App.jsx`.
 Settings and the alarm editor are local state inside Device detail, not routes.
 
 ## Conventions
@@ -139,7 +146,7 @@ Settings and the alarm editor are local state inside Device detail, not routes.
 - Breakpoints: ≥ 1200 px 3-col grid / detail split; 768–1199 px 2 cols / single column; < 768 px 1 col, modals
   become bottom sheets.
 - Icons: lucide-react outline only. Icon-only buttons need `aria-label`.
-- Every screen needs its loading (skeleton, no full-page spinners), empty, offline and error states.
+- Every screen needs its loading (skeleton, no full-page spinners), empty, offline and error states. Use `EmptyState` / `ErrorState` from `ui.jsx` for them.
 - Accessibility: 44 × 44 px targets, WCAG AA contrast, visible focus ring, real `<button>`/`<a>`/`<label>`.
 
 ## Known gaps / decisions
@@ -170,7 +177,19 @@ Contract (move it to `../smartHome/CLAUDE.md`):
 - Broadcast `.light.state {light}` after a change (also one made on the wall switch).
 
 UI rules: switch boards get no dashboard card; one Lights card lists the lights. `useLights` only runs while the
-user has a switch board. Use `describeSwitchError` for light errors ("Switch didn't respond").
+user has a switch board (pages use `useBoardLights`, which does this). Use `describeSwitchError` for light errors ("Switch didn't respond").
+
+## Roles and permissions
+
+- `user.role` is `owner` or `member` (`useIsOwner()`). Owner only: Add device, Remove device (settings danger zone),
+  `/home` (members, invitations), the top-bar nav and the menu's Home section.
+- Each device carries `permissions` (`view`, `control`, `alarms`, `settings`); check with `can(device, PERM.X)`. A
+  light's permissions are its board's (`light.board` from `withBoards`). Whole sections a member can't use are
+  hidden; single actions inside a visible section are shown locked with `<Locked hint={lockHint(perm)}>` (and
+  `Toggle locked`). "All off" only counts lights with Control.
+- `.device.permissions {device_id, permissions}` patches the device; `[]` calls `forgetDevice` (device, alarms,
+  readings, lights) and `onAccessLost` (AppShell leaves that device's page and toasts). An unknown device refetches.
+- Tests: `renderWithProviders(ui, {user: makeOwner()})` seeds the signed-in user; `makeMember()`, `makeMemberRow()`.
 
 ## Tests
 

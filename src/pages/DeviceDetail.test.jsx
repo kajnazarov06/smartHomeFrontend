@@ -4,13 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import { createTestQueryClient, renderWithProviders } from '../test/utils';
-import { alarmsResponse, makeAlarm, makeDevice, unreachableError } from '../test/fixtures';
+import { alarmsResponse, makeAlarm, makeDevice, makeMember, makeOwner, unreachableError } from '../test/fixtures';
 import { DeviceDetail } from './DeviceDetail';
 
 vi.mock('../api/endpoints');
 vi.mock('../lib/echo');
 
-function setup({ device = makeDevice(), alarms = [makeAlarm()], meta, alarmsError, deviceError } = {}) {
+function setup({ device = makeDevice(), alarms = [makeAlarm()], meta, alarmsError, deviceError, user = makeOwner() } = {}) {
   const queryClient = createTestQueryClient();
   if (deviceError) api.device.mockRejectedValue(deviceError);
   else if (device) {
@@ -21,7 +21,7 @@ function setup({ device = makeDevice(), alarms = [makeAlarm()], meta, alarmsErro
   if (alarmsError) api.alarms.mockRejectedValue(alarmsError);
   else api.alarms.mockResolvedValue(alarmsResponse(alarms, meta));
   api.readings.mockResolvedValue({ points: [] });
-  renderWithProviders(<DeviceDetail />, { route: '/devices/clk-1', path: '/devices/:id', queryClient });
+  renderWithProviders(<DeviceDetail />, { route: '/devices/clk-1', path: '/devices/:id', queryClient, user });
   return queryClient;
 }
 
@@ -87,11 +87,19 @@ describe('DeviceDetail — rename', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Office' })).toBeInTheDocument();
   });
 
-  it('skips the request when the name is unchanged or blank', async () => {
+  it('skips the request when the name is unchanged', async () => {
     setup();
     await rename('Bedroom');
+    expect(api.renameDevice).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: 'Device name' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the editor open with an error for a blank name', async () => {
+    setup();
     await rename('   ');
     expect(api.renameDevice).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Device name' })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Give your clock a name.')).toBeInTheDocument();
   });
 
   it('cancels with Escape', async () => {
@@ -209,5 +217,37 @@ describe('DeviceDetail — alarms', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Edit alarm 07:00/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete alarm' }));
     expect(await screen.findByText('Alarm deleted', {}, { timeout: 500 })).toBeInTheDocument();
+  });
+});
+
+describe('DeviceDetail — member permissions', () => {
+  const asMember = (permissions, alarms = [makeAlarm()]) =>
+    setup({ device: makeDevice({ permissions }), alarms, user: makeMember() });
+
+  it('locks Settings and hides rename without the Settings permission', async () => {
+    asMember(['view']);
+    const settings = screen.getByRole('button', { name: 'Device settings, locked' });
+    expect(settings).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Ask the owner for Settings access.');
+    expect(screen.queryByRole('button', { name: 'Rename device' })).not.toBeInTheDocument();
+    await userEvent.click(settings);
+    expect(screen.queryByRole('dialog', { name: 'Device settings' })).not.toBeInTheDocument();
+  });
+
+  it('shows alarms read-only without the Alarms permission', async () => {
+    asMember(['view', 'settings']);
+    expect(screen.getByRole('button', { name: 'Device settings' })).toBeInTheDocument();
+    const card = alarmsCard();
+    const toggle = await within(card).findByRole('switch', { name: 'Alarm 07:00 on, locked' });
+    await userEvent.click(toggle);
+    expect(api.updateAlarm).not.toHaveBeenCalled();
+    expect(within(card).queryByRole('button', { name: /Edit alarm/ })).not.toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /More options/ })).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Add/ })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('lets a member with Alarms edit them', async () => {
+    asMember(['view', 'alarms']);
+    expect(await within(alarmsCard()).findByRole('button', { name: /Edit alarm 07:00/ })).toBeInTheDocument();
   });
 });

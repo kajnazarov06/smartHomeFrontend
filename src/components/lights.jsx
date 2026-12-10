@@ -1,15 +1,19 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Lightbulb, Pencil, Power, Settings } from 'lucide-react';
+import { ChevronRight, Lightbulb, Lock, Pencil, Power, Settings } from 'lucide-react';
 import { useAllLightsOff, useUpdateLight } from '../hooks/useLights';
 import { useNow } from '../lib/useNow';
 import { rssiToBars, timeAgo } from '../lib/format';
 import { DEVICE_NAME_MAX } from '../lib/deviceName';
-import { countOn, describeSwitchError, lightNameError, plural } from '../lib/lights';
-import { Button, IconButton, SelectField, Skeleton, StatusBadge, TextField, Toggle, WifiIndicator } from './ui';
+import { countOn, describeSwitchError, isLit, lightNameError, plural } from '../lib/lights';
+import { PERM, can, lockHint } from '../lib/permissions';
+import { Button, IconButton, Locked, SelectField, Skeleton, StatusBadge, TextField, Toggle, WifiIndicator } from './ui';
 import { useToastMutate } from './Toast';
 
 const lightState = (l) => (!l.online ? 'Offline' : l.on ? 'On' : 'Off');
+
+/** A light's permissions are its board's (`light.board` from `withBoards`). */
+const canControl = (light) => can(light.board, PERM.CONTROL);
 
 /**
  * Toggle one light with an error toast + Retry. One mutation per light, so the toast of an earlier
@@ -25,11 +29,16 @@ function useToggleLight(light) {
     });
 }
 
-/** "All off" for a list of joined lights; disabled while none of them is on. */
+/**
+ * "All off" for a list of joined lights; disabled while none of them is on. The server only switches the lights
+ * the user has Control on, so only those count, and without any the button is hidden.
+ */
 export function AllOffButton({ lights, compact = false }) {
   const run = useToastMutate();
   const allOff = useAllLightsOff();
-  const ids = lights.filter((l) => l.on && l.online).map((l) => l.id);
+  const mine = lights.filter(canControl);
+  const ids = mine.filter(isLit).map((l) => l.id);
+  if (mine.length === 0) return null;
   return (
     <Button
       variant="secondary"
@@ -58,7 +67,13 @@ function LightRow({ light }) {
         <span className="n">{light.name}</span>
         <span className="s">{[light.room, light.online ? null : 'Offline'].filter(Boolean).join(' · ') || light.board?.name}</span>
       </span>
-      <Toggle checked={light.on && light.online} onChange={toggle} label={light.name} disabled={!light.online} />
+      {canControl(light) ? (
+        <Toggle checked={isLit(light)} onChange={toggle} label={light.name} disabled={!light.online} />
+      ) : (
+        <Locked hint={lockHint(PERM.CONTROL)} icon>
+          <Toggle checked={isLit(light)} label={light.name} locked />
+        </Locked>
+      )}
     </div>
   );
 }
@@ -206,7 +221,9 @@ export function LightTile({ light, rooms }) {
   const update = useUpdateLight(); // lives here, not in the form: the form closes before the request settles
   const press = useLongPress(() => setEditing(true));
   const { consumeClick, ...pressHandlers } = press;
-  const lit = light.on && light.online;
+  const lit = isLit(light);
+  const control = canControl(light);
+  const rename = can(light.board, PERM.SETTINGS);
 
   const save = (patch) => {
     setEditing(false); // optimistic: the tile shows the change at once and rolls back on error
@@ -222,28 +239,42 @@ export function LightTile({ light, rooms }) {
     return <RenameLightForm light={light} rooms={rooms} onSave={save} onCancel={() => setEditing(false)} />;
   }
 
+  const tile = (
+    <button
+      type="button"
+      className={`ltile ${lit ? 'on' : ''} ${control ? '' : 'locked'}`}
+      aria-pressed={lit}
+      aria-label={`${light.name}, ${lightState(light)}${control ? '' : ', locked'}`}
+      aria-disabled={control ? undefined : true}
+      disabled={!light.online}
+      onClick={() => control && !consumeClick() && toggle()}
+      {...(rename ? pressHandlers : {})}
+    >
+      <span className={`ltile-icon ${lit ? 'on' : ''} ${light.online ? '' : 'dimmed'}`}>
+        <Lightbulb size={22} strokeWidth={1.75} aria-hidden="true" />
+      </span>
+      <span className="ltile-meta">
+        <span className={`n ${light.online ? '' : 'dimmed'}`}>{light.name}</span>
+        <span className={`s ${!light.online ? 'off' : lit ? 'lit' : ''}`}>{lightState(light)}</span>
+      </span>
+      {!control && <Lock size={14} className="ltile-lock" aria-hidden="true" />}
+    </button>
+  );
+
   return (
     <div className="ltile-wrap">
-      <button
-        type="button"
-        className={`ltile ${lit ? 'on' : ''}`}
-        aria-pressed={lit}
-        aria-label={`${light.name}, ${lightState(light)}`}
-        disabled={!light.online}
-        onClick={() => !consumeClick() && toggle()}
-        {...pressHandlers}
-      >
-        <span className={`ltile-icon ${lit ? 'on' : ''} ${light.online ? '' : 'dimmed'}`}>
-          <Lightbulb size={22} strokeWidth={1.75} aria-hidden="true" />
-        </span>
-        <span className="ltile-meta">
-          <span className={`n ${light.online ? '' : 'dimmed'}`}>{light.name}</span>
-          <span className={`s ${!light.online ? 'off' : lit ? 'lit' : ''}`}>{lightState(light)}</span>
-        </span>
-      </button>
-      <IconButton label={`Rename ${light.name}`} subtle className="ltile-rename" onClick={() => setEditing(true)}>
-        <Pencil size={15} aria-hidden="true" />
-      </IconButton>
+      {control ? (
+        tile
+      ) : (
+        <Locked hint={lockHint(PERM.CONTROL)} className="ltile-tip">
+          {tile}
+        </Locked>
+      )}
+      {rename && (
+        <IconButton label={`Rename ${light.name}`} subtle className="ltile-rename" onClick={() => setEditing(true)}>
+          <Pencil size={15} aria-hidden="true" />
+        </IconButton>
+      )}
     </div>
   );
 }
@@ -268,9 +299,11 @@ export function BoardRow({ device, onSettings }) {
         <span className="s num">{meta}</span>
       </span>
       {online && <WifiIndicator bars={rssiToBars(device.state?.wifi_rssi)} />}
-      <IconButton label={`${device.name} settings`} subtle onClick={() => onSettings(device)}>
-        <Settings size={18} strokeWidth={1.75} aria-hidden="true" />
-      </IconButton>
+      {can(device, PERM.SETTINGS) && (
+        <IconButton label={`${device.name} settings`} subtle onClick={() => onSettings(device)}>
+          <Settings size={18} strokeWidth={1.75} aria-hidden="true" />
+        </IconButton>
+      )}
     </div>
   );
 }

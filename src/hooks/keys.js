@@ -9,4 +9,7 @@ export const qk = {
   readings: (deviceId, range) => (range ? ['readings', deviceId, range] : ['readings', deviceId]),
   discovery: ['discovery'],
   lights: ['lights'],
+  invitation: (token) => ['invitation', token],
+  invitations: ['invitations'],
+  members: ['members'],
 };

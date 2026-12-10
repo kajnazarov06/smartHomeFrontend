@@ -16,6 +16,18 @@ export const api = {
     return http.post('/api/auth/register', body, { skipAuthRedirect: true }).then(unwrap);
   },
   logout: () => http.post('/api/auth/logout'),
+  invitation: (token) => http.get(`/api/auth/invitations/${encodeURIComponent(token)}`).then(unwrap),
+
+  // Home (owner only): invitation links and members
+  invitations: () => http.get('/api/invitations').then(unwrap),
+  createInvitation: (label) => http.post('/api/invitations', label ? { label } : {}).then(unwrap),
+  revokeInvitation: (id) => http.delete(`/api/invitations/${encodeURIComponent(id)}`),
+  members: () => http.get('/api/members').then(unwrap),
+  setMemberPermissions: (memberId, deviceId, permissions) =>
+    http
+      .put(`/api/members/${encodeURIComponent(memberId)}/devices/${encodeURIComponent(deviceId)}`, { permissions })
+      .then(unwrap),
+  removeMember: (id) => http.delete(`/api/members/${encodeURIComponent(id)}`),
 
   // Devices
   devices: () => http.get('/api/devices').then(unwrap),

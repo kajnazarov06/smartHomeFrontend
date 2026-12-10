@@ -5,15 +5,18 @@ import { api } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import { renderWithProviders } from '../test/utils';
 import { validationError } from '../test/fixtures';
-import { SignIn, SignUp } from './Auth';
+import { InviteSignUp, SignIn, SignUp } from './Auth';
 
 vi.mock('../api/endpoints');
 vi.mock('../lib/echo');
 
-function setup(Page, { status = { has_users: true, registration_open: true }, route = '/login' } = {}) {
+const OWNER_EXISTS = { has_users: true, has_owner: true, registration_open: false };
+const FIRST_LAUNCH = { has_users: false, has_owner: false, registration_open: true };
+
+function setup(Page, { status = OWNER_EXISTS, route = '/login', path = route } = {}) {
   api.me.mockResolvedValue(null);
   api.authStatus.mockResolvedValue(status);
-  return renderWithProviders(<Page />, { route, path: route });
+  return renderWithProviders(<Page />, { route, path });
 }
 
 const location = () => screen.getByTestId('location');
@@ -76,15 +79,16 @@ describe('SignIn', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the local server");
   });
 
-  it('sends a first-time visitor to registration', async () => {
-    setup(SignIn, { status: { has_users: false, registration_open: true } });
+  it('sends a first-time visitor to the owner sign-up', async () => {
+    setup(SignIn, { status: FIRST_LAUNCH });
     await waitFor(() => expect(location()).toHaveTextContent('/register'));
   });
 
-  it('hides the sign-up link when registration is closed', async () => {
-    setup(SignIn, { status: { has_users: true, registration_open: false } });
+  it('has no sign-up link once there is an owner: new people need an invitation', async () => {
+    setup(SignIn);
     await waitFor(() => expect(api.authStatus).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Create account' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: 'Create account' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Ask the owner of this home for an invitation link/)).toBeInTheDocument();
   });
 });
 
@@ -98,7 +102,7 @@ describe('SignUp', () => {
   };
 
   it('validates email, length and confirmation', async () => {
-    setup(SignUp, { route });
+    setup(SignUp, { route, status: FIRST_LAUNCH });
     await fill('nope', 'short', 'other');
     expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument();
     expect(screen.getByText('Use at least 8 characters.')).toBeInTheDocument();
@@ -107,7 +111,7 @@ describe('SignUp', () => {
   });
 
   it('registers and goes to the dashboard', async () => {
-    setup(SignUp, { route });
+    setup(SignUp, { route, status: FIRST_LAUNCH });
     api.register.mockResolvedValue({ id: 1, email: 'me@example.com' });
     await fill(' me@example.com ', 'longpassword', 'longpassword');
     expect(api.register.mock.calls[0][0]).toEqual({
@@ -119,20 +123,83 @@ describe('SignUp', () => {
   });
 
   it('maps server validation errors to fields', async () => {
-    setup(SignUp, { route });
+    setup(SignUp, { route, status: FIRST_LAUNCH });
     api.register.mockRejectedValue(validationError({ email: ['The email has already been taken.'] }));
     await fill('me@example.com', 'longpassword', 'longpassword');
     expect(await screen.findByText('The email has already been taken.')).toBeInTheDocument();
   });
 
-  it('blocks sign-up when registration is closed', async () => {
-    setup(SignUp, { route, status: { has_users: true, registration_open: false } });
-    expect(await screen.findByText(/Registration is closed/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled();
+  it('sends visitors to sign-in once there is an owner', async () => {
+    setup(SignUp, { route });
+    await waitFor(() => expect(location()).toHaveTextContent('/login'));
   });
 
-  it('welcomes the first account', async () => {
-    setup(SignUp, { route, status: { has_users: false, registration_open: true } });
-    expect(await screen.findByText('Set up the first account for this home.')).toBeInTheDocument();
+  it('welcomes the owner', async () => {
+    setup(SignUp, { route, status: FIRST_LAUNCH });
+    expect(await screen.findByText(/You'll be its owner/)).toBeInTheDocument();
+  });
+});
+
+describe('InviteSignUp', () => {
+  const invite = { invited_by: 'alex', expires_at: '2026-12-10T20:36:00Z' };
+  const open = (token = 'tok123') => setup(InviteSignUp, { route: `/invite/${token}`, path: '/invite/:token' });
+  const fill = async (login, password = 'longpassword', confirm = password) => {
+    await userEvent.type(await screen.findByLabelText('Username or email'), login);
+    await userEvent.type(screen.getByLabelText('Password'), password);
+    await userEvent.type(screen.getByLabelText('Confirm password'), confirm);
+    await userEvent.click(screen.getByRole('button', { name: 'Join home' }));
+  };
+
+  it('shows who invited you and when the link expires', async () => {
+    api.invitation.mockResolvedValue(invite);
+    open();
+    expect(await screen.findByRole('heading', { name: 'alex invited you to join this home' })).toBeInTheDocument();
+    expect(screen.getByText(/Link expires/)).toBeInTheDocument();
+    expect(api.invitation).toHaveBeenCalledWith('tok123');
+  });
+
+  it('shows the invalid screen for an unknown, expired or used link', async () => {
+    api.invitation.mockRejectedValue(new ApiError({ status: 404, code: 'invitation_invalid' }));
+    open();
+    expect(await screen.findByRole('heading', { name: "Invitation can't be used" })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to sign in' })).toHaveAttribute('href', '/login');
+  });
+
+  it('signs up with the invitation token (username) and goes to the dashboard', async () => {
+    api.invitation.mockResolvedValue(invite);
+    api.register.mockResolvedValue({ id: 2, username: 'linh', role: 'member' });
+    open();
+    await fill(' linh ');
+    expect(api.register.mock.calls[0][0]).toEqual({
+      username: 'linh',
+      password: 'longpassword',
+      password_confirmation: 'longpassword',
+      invitation: 'tok123',
+    });
+    await waitFor(() => expect(location()).toHaveTextContent(/^\/$/));
+  });
+
+  it('sends an email as email', async () => {
+    api.invitation.mockResolvedValue(invite);
+    api.register.mockResolvedValue({ id: 2, email: 'linh@example.com', role: 'member' });
+    open();
+    await fill('linh@example.com');
+    expect(api.register.mock.calls[0][0]).toMatchObject({ email: 'linh@example.com', invitation: 'tok123' });
+  });
+
+  it('switches to the invalid screen when the link is used up at submit (422 on invitation)', async () => {
+    api.invitation.mockResolvedValue(invite);
+    api.register.mockRejectedValue(validationError({ invitation: ['This invitation link is invalid.'] }));
+    open();
+    await fill('linh');
+    expect(await screen.findByRole('heading', { name: "Invitation can't be used" })).toBeInTheDocument();
+  });
+
+  it('puts a taken username under the field', async () => {
+    api.invitation.mockResolvedValue(invite);
+    api.register.mockRejectedValue(validationError({ username: ['The username has already been taken.'] }));
+    open();
+    await fill('linh');
+    expect(await screen.findByText('The username has already been taken.')).toBeInTheDocument();
   });
 });

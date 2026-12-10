@@ -1,21 +1,20 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Lightbulb, Plus } from 'lucide-react';
+import { useIsOwner } from '../hooks/useAuth';
 import { useDevices } from '../hooks/useDevices';
-import { useLights } from '../hooks/useLights';
-import { describeError } from '../api/client';
-import { countOn, groupByRoom, isSwitchBoard, plural, roomOptions, withBoards } from '../lib/lights';
+import { useBoardLights } from '../hooks/useLights';
+import { countOn, groupByRoom, plural, roomOptions } from '../lib/lights';
 import { AllOffButton, BoardRow, LightTile } from '../components/lights';
-import { Button, Skeleton } from '../components/ui';
+import { EmptyState, ErrorState, Skeleton } from '../components/ui';
 import { DeviceSettings } from './DeviceSettings';
 
 export function Lights() {
   const devicesQ = useDevices();
-  const boards = (devicesQ.data ?? []).filter(isSwitchBoard);
-  const lightsQ = useLights({ enabled: boards.length > 0 });
+  const owner = useIsOwner();
+  const { boards, lights, query: lightsQ } = useBoardLights(devicesQ.data);
   const [settingsId, setSettingsId] = useState(null);
 
-  const lights = withBoards(lightsQ.data ?? [], boards);
   const settingsFor = boards.find((b) => b.id === settingsId); // gone after removal → the panel closes
   const pending = devicesQ.isPending || (boards.length > 0 && lightsQ.isPending);
   const failed = (devicesQ.isError && !devicesQ.data) || (lightsQ.isError && !lightsQ.data);
@@ -43,44 +42,44 @@ export function Lights() {
             <AllOffButton lights={lights} />
           </span>
         )}
-        <Link to="/devices/add" className="btn btn-primary add-btn">
-          <Plus size={18} aria-hidden="true" />
-          <span className="add-btn-label">Add switch</span>
-        </Link>
+        {owner && (
+          <Link to="/devices/add" className="btn btn-primary add-btn">
+            <Plus size={18} aria-hidden="true" />
+            <span className="add-btn-label">Add switch</span>
+          </Link>
+        )}
       </div>
 
       {pending ? (
         <LightsSkeleton />
       ) : failed ? (
-        <div className="card empty">
-          <div>
-            <div className="empty-title">Couldn&apos;t load your lights</div>
-            <div className="empty-text">{describeError(devicesQ.error ?? lightsQ.error)}</div>
-          </div>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              devicesQ.refetch();
-              lightsQ.refetch();
-            }}
-          >
-            Try again
-          </Button>
-        </div>
+        <ErrorState
+          title="Couldn't load your lights"
+          error={devicesQ.error ?? lightsQ.error}
+          onRetry={() => {
+            devicesQ.refetch();
+            lightsQ.refetch();
+          }}
+        />
       ) : boards.length === 0 ? (
-        <div className="card empty" style={{ padding: '72px 24px' }}>
-          <span className="empty-icon">
-            <Lightbulb size={28} aria-hidden="true" />
-          </span>
-          <div>
-            <div className="empty-title">No lights yet</div>
-            <div className="empty-text">Add a smart switch on your home Wi-Fi. Each of its switches becomes a light here.</div>
-          </div>
-          <Link to="/devices/add" className="btn btn-primary">
-            <Plus size={18} aria-hidden="true" />
-            Add a switch
-          </Link>
-        </div>
+        <EmptyState
+          style={{ padding: '72px 24px' }}
+          icon={<Lightbulb size={28} aria-hidden="true" />}
+          title="No lights yet"
+          text={
+            owner
+              ? 'Add a smart switch on your home Wi-Fi. Each of its switches becomes a light here.'
+              : "The owner hasn't shared any switches with you yet. This page updates when they do."
+          }
+          action={
+            owner && (
+              <Link to="/devices/add" className="btn btn-primary">
+                <Plus size={18} aria-hidden="true" />
+                Add a switch
+              </Link>
+            )
+          }
+        />
       ) : (
         <>
           <div className="lights-summary show-m">
@@ -106,7 +105,9 @@ export function Lights() {
           <section className="card boards" aria-labelledby="boards-title">
             <div className="boards-head">
               <h2 id="boards-title">Switch boards</h2>
-              <p className="muted">The hardware behind your lights. Pairing, Wi-Fi and removal live here.</p>
+              <p className="muted">
+                {owner ? 'The hardware behind your lights. Pairing, Wi-Fi and removal live here.' : 'The hardware behind your lights.'}
+              </p>
             </div>
             {boards.map((b) => (
               <BoardRow key={b.id} device={b} onSettings={() => setSettingsId(b.id)} />

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   describeDays,
+  formatDateTime,
+  formatDay,
+  timeLeft,
   describeNextAlarm,
   deviceTz,
   formatClock,
@@ -126,5 +129,28 @@ describe('time zones', () => {
     expect(utcOffsetLabel('Asia/Tashkent', date)).toBe('UTC+5');
     expect(utcOffsetLabel('America/New_York', date)).toBe('UTC−5');
     expect(utcOffsetLabel('Not/AZone', date)).toBe('');
+  });
+});
+
+describe('timeLeft / formatDay / formatDateTime', () => {
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const at = (min) => new Date(now + min * 60000).toISOString();
+
+  it('timeLeft rounds long waits to hours and keeps minutes under 3 h', () => {
+    expect(timeLeft(at(21 * 60 - 1), now)).toBe('21 h');
+    expect(timeLeft(at(160), now)).toBe('2 h 40 min');
+    expect(timeLeft(at(120), now)).toBe('2 h');
+    expect(timeLeft(at(12), now)).toBe('12 min');
+    expect(timeLeft(at(-1), now)).toBeNull();
+  });
+
+  it('formatDay says today, and adds the year only for another year', () => {
+    expect(formatDay('2026-12-09T08:00:00Z', now)).toBe('today');
+    expect(formatDay('2026-12-02T08:00:00Z', now)).toBe('2 Dec');
+    expect(formatDay('2025-11-28T08:00:00Z', now)).toBe('28 Nov 2025');
+  });
+
+  it('formatDateTime reads like "10 Dec 2026, 20:36"', () => {
+    expect(formatDateTime('2026-12-10T20:36:00')).toBe('10 Dec 2026, 20:36');
   });
 });

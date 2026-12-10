@@ -135,6 +135,12 @@ describe('describeError', () => {
     expect(describeError(err('device_rejected', ''))).toBe('Clock rejected the change');
   });
 
+  it('names the device with `noun`', () => {
+    expect(describeError(err('device_unreachable'), undefined, 'switch')).toBe("Switch didn't respond");
+    expect(describeError(err('device_unauthorized'), undefined, 'switch')).toBe('Switch rejected the app — pair it again');
+    expect(describeError(err('device_rejected', ''), undefined, 'switch')).toBe('Switch rejected the change');
+  });
+
   it('falls back to the message, then the fallback text', () => {
     expect(describeError(err(undefined, 'Boom'))).toBe('Boom');
     expect(describeError(err(undefined, ''), 'Nope')).toBe('Nope');

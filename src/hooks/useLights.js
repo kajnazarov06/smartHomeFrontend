@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/endpoints';
+import { isSwitchBoard, withBoards } from '../lib/lights';
 import { usePollInterval } from './useDevices';
 import { qk } from './keys';
 
@@ -8,8 +9,18 @@ import { qk } from './keys';
  * has no switch board, so the endpoint isn't asked for nothing.
  */
 export function useLights({ enabled = true } = {}) {
-  const refetchInterval = usePollInterval(15_000);
+  const refetchInterval = usePollInterval();
   return useQuery({ queryKey: qk.lights, queryFn: api.lights, refetchInterval, enabled });
+}
+
+/**
+ * The user's switch boards among `devices`, and their lights joined with them (`withBoards`). Lights are only
+ * fetched while there is a board. `query` is the lights query (pending, error, refetch).
+ */
+export function useBoardLights(devices) {
+  const boards = (devices ?? []).filter(isSwitchBoard);
+  const query = useLights({ enabled: boards.length > 0 });
+  return { boards, lights: withBoards(query.data ?? [], boards), query };
 }
 
 /** Apply `fn(light) → light` to the lights matching `match`. */

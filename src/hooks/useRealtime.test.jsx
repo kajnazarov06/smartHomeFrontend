@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { getEcho } from '../lib/echo';
 import { connection } from '../lib/connection';
 import { createTestQueryClient, queryWrapper } from '../test/utils';
-import { makeDevice } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight } from '../test/fixtures';
 import { useRealtime } from './useRealtime';
 
 vi.mock('../lib/echo');
@@ -91,5 +91,34 @@ describe('useRealtime', () => {
     const { handlers } = setup({ onAlarmRinging });
     handlers['.alarm.ringing']({ device_id: 'clk-1' });
     expect(onAlarmRinging).toHaveBeenCalledWith({ device_id: 'clk-1' });
+  });
+
+  it('.device.permissions updates the device permissions in list and detail', () => {
+    const { qc, handlers } = setup();
+    act(() => handlers['.device.permissions']({ device_id: 'clk-1', permissions: ['view', 'alarms'] }));
+    expect(qc.getQueryData(['devices'])[0].permissions).toEqual(['view', 'alarms']);
+    expect(qc.getQueryData(['device', 'clk-1']).permissions).toEqual(['view', 'alarms']);
+  });
+
+  it('.device.permissions with [] drops the device and its lights, after telling onAccessLost', () => {
+    const onAccessLost = vi.fn();
+    const { qc, handlers } = setup({ onAccessLost });
+    qc.setQueryData(['devices'], [makeDevice(), makeBoard()]);
+    qc.setQueryData(['lights'], [makeLight(), makeLight({ id: 'x', device_id: 'SW-9' })]);
+
+    act(() => handlers['.device.permissions']({ device_id: 'SW-1', permissions: [] }));
+    expect(onAccessLost).toHaveBeenCalledWith(expect.objectContaining({ id: 'SW-1', name: 'Living room board' }));
+    expect(qc.getQueryData(['devices']).map((d) => d.id)).toEqual(['clk-1']);
+    expect(qc.getQueryData(['lights']).map((l) => l.id)).toEqual(['x']);
+
+    act(() => handlers['.device.permissions']({ device_id: 'clk-1', permissions: [] }));
+    expect(qc.getQueryData(['device', 'clk-1'])).toBeUndefined();
+    expect(qc.getQueryData(['alarms', 'clk-1'])).toBeUndefined();
+  });
+
+  it('.device.permissions for a device not in the list refetches the list', () => {
+    const { qc, handlers } = setup();
+    act(() => handlers['.device.permissions']({ device_id: 'new-1', permissions: ['view'] }));
+    expect(qc.getQueryState(['devices']).isInvalidated).toBe(true);
   });
 });

@@ -21,20 +21,32 @@ export function storeDevice(qc, device) {
   });
 }
 
+/** Drop a device and everything cached under it (its lights too): it was removed or is no longer shared. */
+export function forgetDevice(qc, id) {
+  qc.setQueryData(qk.devices, (list) => (Array.isArray(list) ? list.filter((d) => d.id !== id) : list));
+  qc.removeQueries({ queryKey: qk.device(id) });
+  qc.removeQueries({ queryKey: qk.alarms(id) });
+  qc.removeQueries({ queryKey: qk.readings(id) });
+  qc.setQueryData(qk.lights, (list) => (Array.isArray(list) ? list.filter((l) => l.device_id !== id) : list));
+}
+
+/** How often lists and details refetch while the live socket is down. */
+export const POLL_MS = 15_000;
+
 /** Live socket down → poll as a fallback (live updates normally arrive through Echo). */
-export function usePollInterval(ms) {
+export function usePollInterval(ms = POLL_MS) {
   const { socket } = useConnection();
   return socket === 'connected' ? false : ms;
 }
 
 export function useDevices() {
-  const refetchInterval = usePollInterval(15_000);
+  const refetchInterval = usePollInterval();
   return useQuery({ queryKey: qk.devices, queryFn: api.devices, refetchInterval });
 }
 
 export function useDevice(id) {
   const qc = useQueryClient();
-  const refetchInterval = usePollInterval(15_000);
+  const refetchInterval = usePollInterval();
   return useQuery({
     queryKey: qk.device(id),
     queryFn: () => api.device(id),
@@ -71,12 +83,6 @@ export function useRemoveDevice(id) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ force } = {}) => api.removeDevice(id, { force }),
-    onSuccess: () => {
-      qc.setQueryData(qk.devices, (list) => (Array.isArray(list) ? list.filter((d) => d.id !== id) : list));
-      qc.removeQueries({ queryKey: qk.device(id) });
-      qc.removeQueries({ queryKey: qk.alarms(id) });
-      qc.removeQueries({ queryKey: qk.readings(id) });
-      qc.setQueryData(qk.lights, (list) => (Array.isArray(list) ? list.filter((l) => l.device_id !== id) : list));
-    },
+    onSuccess: () => forgetDevice(qc, id),
   });
 }

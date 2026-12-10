@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { AlarmClock, ArrowLeft, Check, CloudOff, Pencil, Plus, Settings, X } from 'lucide-react';
+import { AlarmClock, ArrowLeft, Check, CloudOff, Lock, Pencil, Plus, Settings, X } from 'lucide-react';
 import { useDevice, useRenameDevice } from '../hooks/useDevices';
 import { MAX_ALARMS, useAlarms, useDeleteAlarm, useUpdateAlarm } from '../hooks/useAlarms';
 import { RANGE, useReadings } from '../hooks/useReadings';
 import { useNow } from '../lib/useNow';
 import { deviceTz, timeAgo } from '../lib/format';
-import { DEVICE_NAME_MAX } from '../lib/deviceName';
+import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
 import { isSwitchBoard } from '../lib/lights';
 import { CAP } from '../lib/deviceTypes';
+import { PERM, can, lockHint } from '../lib/permissions';
 import { describeError } from '../api/client';
 import { ClockDisplay, SensorTile, hasCap, sensorValue, sensorsOf } from '../components/device';
 import { HistoryChart, HistoryChartSkeleton } from '../components/HistoryChart';
 import { AlarmRow } from '../components/alarms';
-import { Button, IconButton, Skeleton, StatusBadge } from '../components/ui';
+import { Button, EmptyState, IconButton, Locked, Skeleton, StatusBadge } from '../components/ui';
 import { useToastMutate } from '../components/Toast';
 import { AlarmEditor } from './AlarmEditor';
 import { DeviceSettings } from './DeviceSettings';
@@ -27,15 +28,15 @@ export function DeviceDetail() {
   if (isError && !device) {
     return (
       <main className="container detail">
-        <div className="card empty">
-          <div>
-            <div className="empty-title">{error?.status === 404 ? 'Device not found' : "Couldn't load this device"}</div>
-            <div className="empty-text">{error?.status === 404 ? 'It may have been removed.' : describeError(error)}</div>
-          </div>
-          <Link to="/" className="btn btn-secondary">
-            Back to My devices
-          </Link>
-        </div>
+        <EmptyState
+          title={error?.status === 404 ? 'Device not found' : "Couldn't load this device"}
+          text={error?.status === 404 ? 'It may have been removed.' : describeError(error)}
+          action={
+            <Link to="/" className="btn btn-secondary">
+              Back to My devices
+            </Link>
+          }
+        />
       </main>
     );
   }
@@ -113,14 +114,28 @@ function OfflineNote({ device }) {
 function DetailHeader({ device, onOpenSettings }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(device.name);
+  const [error, setError] = useState(null);
   const rename = useRenameDevice(device.id);
   const run = useToastMutate();
+  const canSettings = can(device, PERM.SETTINGS);
+
+  const startEdit = () => {
+    setName(device.name);
+    setError(null);
+    setEditing(true);
+  };
+  const cancelEdit = () => {
+    setName(device.name);
+    setEditing(false);
+  };
 
   const save = (e) => {
     e.preventDefault();
     const trimmed = name.trim();
+    const invalid = deviceNameError(trimmed);
+    if (invalid) return setError(invalid);
     setEditing(false);
-    if (!trimmed || trimmed === device.name) return;
+    if (trimmed === device.name) return;
     run(rename, trimmed, { action: 'rename', success: 'Name saved' });
   };
 
@@ -136,54 +151,62 @@ function DetailHeader({ device, onOpenSettings }) {
           </label>
           <input
             id="rename"
-            className="input"
+            className={`input ${error ? 'err' : ''}`}
             value={name}
             maxLength={DEVICE_NAME_MAX}
             autoFocus
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setName(device.name);
-                setEditing(false);
-              }
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'rename-err' : undefined}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
             }}
+            onKeyDown={(e) => e.key === 'Escape' && cancelEdit()}
           />
           <IconButton label="Save name" type="submit">
             <Check size={20} />
           </IconButton>
-          <IconButton
-            label="Cancel rename"
-            subtle
-            onClick={() => {
-              setName(device.name);
-              setEditing(false);
-            }}
-          >
+          <IconButton label="Cancel rename" subtle onClick={cancelEdit}>
             <X size={20} />
           </IconButton>
+          {error && (
+            <span id="rename-err" className="field-error rename-err">
+              {error}
+            </span>
+          )}
         </form>
       ) : (
         <>
           <h1>{device.name}</h1>
-          <IconButton
-            label="Rename device"
-            subtle
-            className="hide-m"
-            style={{ width: 36, height: 36 }}
-            onClick={() => {
-              setName(device.name);
-              setEditing(true);
-            }}
-          >
-            <Pencil size={18} />
-          </IconButton>
+          {canSettings && (
+            <IconButton
+              label="Rename device"
+              subtle
+              className="hide-m"
+              style={{ width: 36, height: 36 }}
+              onClick={startEdit}
+            >
+              <Pencil size={18} />
+            </IconButton>
+          )}
         </>
       )}
       <StatusBadge status={device.online ? 'online' : 'offline'} />
       <span className="head-spacer" />
-      <IconButton label="Device settings" onClick={onOpenSettings}>
-        <Settings size={20} />
-      </IconButton>
+      {canSettings ? (
+        <IconButton label="Device settings" onClick={onOpenSettings}>
+          <Settings size={20} />
+        </IconButton>
+      ) : (
+        <Locked hint={lockHint(PERM.SETTINGS)} className="tip-down">
+          <IconButton label="Device settings, locked" aria-disabled="true" className="locked-btn">
+            <Settings size={20} />
+            <span className="lockdot" aria-hidden="true">
+              <Lock size={10} strokeWidth={2.5} />
+            </span>
+          </IconButton>
+        </Locked>
+      )}
     </div>
   );
 }
@@ -209,6 +232,7 @@ function AlarmsCard({ device }) {
   const del = useDeleteAlarm(device.id);
   const run = useToastMutate();
   const [editor, setEditor] = useState(null); // null | { alarm? }
+  const canEdit = can(device, PERM.ALARMS);
 
   // Alarms are offline-first: changes are saved on the server and pushed when the clock is reachable.
   const stale = data?.stale;
@@ -226,7 +250,8 @@ function AlarmsCard({ device }) {
     <section className="card alarms-card" aria-label="Alarms">
       <div className="alarms-head">
         <h2>Alarms</h2>
-        {alarms.length > 0 && (
+        {alarms.length > 0 && !canEdit && <LockedAddAlarm />}
+        {alarms.length > 0 && canEdit && (
           <span className="tip-wrap" tabIndex={full ? 0 : undefined}>
             <Button variant="secondary" onClick={() => setEditor({})} disabled={full}>
               <Plus size={18} aria-hidden="true" />
@@ -257,22 +282,30 @@ function AlarmsCard({ device }) {
           <Skeleton height={56} radius={12} />
         </div>
       ) : isError && !data ? (
-        <div className="empty" style={{ padding: '24px' }}>
-          <div className="empty-text">Couldn&apos;t load alarms — {describeError(error)}</div>
-          <Button variant="secondary" onClick={() => refetch()}>
-            Try again
-          </Button>
-        </div>
+        <EmptyState
+          card={false}
+          style={{ padding: '24px' }}
+          text={`Couldn't load alarms — ${describeError(error)}`}
+          action={
+            <Button variant="secondary" onClick={() => refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : alarms.length === 0 ? (
         <div className="empty" style={{ padding: '16px 24px 32px', gap: 12 }}>
           <span className="empty-icon">
             <AlarmClock size={22} aria-hidden="true" />
           </span>
           <div style={{ fontSize: 15 }}>No alarms yet</div>
-          <Button variant="secondary" onClick={() => setEditor({})}>
-            <Plus size={18} aria-hidden="true" />
-            Add alarm
-          </Button>
+          {canEdit ? (
+            <Button variant="secondary" onClick={() => setEditor({})}>
+              <Plus size={18} aria-hidden="true" />
+              Add alarm
+            </Button>
+          ) : (
+            <LockedAddAlarm />
+          )}
         </div>
       ) : (
         <div>
@@ -283,9 +316,10 @@ function AlarmsCard({ device }) {
               onEdit={(alarm) => setEditor({ alarm })}
               onToggle={toggle}
               onDelete={remove}
+              readOnly={!canEdit}
             />
           ))}
-          <p className="swipe-hint">Swipe an alarm left to delete it.</p>
+          {canEdit && <p className="swipe-hint">Swipe an alarm left to delete it.</p>}
         </div>
       )}
 
@@ -299,6 +333,17 @@ function AlarmsCard({ device }) {
         />
       )}
     </section>
+  );
+}
+
+function LockedAddAlarm() {
+  return (
+    <Locked hint={lockHint(PERM.ALARMS)}>
+      <Button variant="secondary" aria-disabled="true" className="locked-btn">
+        <Lock size={16} aria-hidden="true" />
+        Add<span className="hide-m">&nbsp;alarm</span>
+      </Button>
+    </Locked>
   );
 }
 

@@ -21,9 +21,11 @@ function LocationProbe() {
 
 /**
  * Renders `ui` at `route` (string or `{pathname, state}`) under `path`, inside
- * QueryClient + Router + Toast providers — the same stack as main.jsx.
+ * QueryClient + Router + Toast providers — the same stack as main.jsx. `user` seeds the signed-in user
+ * (`makeOwner()` / `makeMember()`), which decides the owner-only parts of the UI.
  */
-export function renderWithProviders(ui, { route = '/', path = '/', queryClient = createTestQueryClient() } = {}) {
+export function renderWithProviders(ui, { route = '/', path = '/', queryClient = createTestQueryClient(), user } = {}) {
+  if (user !== undefined) queryClient.setQueryData(['user'], user);
   const result = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>

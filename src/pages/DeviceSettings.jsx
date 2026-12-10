@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sun, SunDim, Trash2 } from 'lucide-react';
+import { useIsOwner } from '../hooks/useAuth';
 import { useRemoveDevice, useUpdateSettings } from '../hooks/useDevices';
 import { useAlarms } from '../hooks/useAlarms';
-import { ERR, describeError, fieldErrors } from '../api/client';
+import { ERR, describeError, fieldErrors, noResponseText } from '../api/client';
 import { utcOffsetLabel } from '../lib/format';
 import { isSwitchBoard } from '../lib/lights';
-import { CAP } from '../lib/deviceTypes';
+import { CAP, deviceNoun } from '../lib/deviceTypes';
 import { hasCap } from '../components/device';
 import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
 import { ConfirmDialog, SidePanel } from '../components/Modal';
@@ -31,9 +32,11 @@ export function DeviceSettings({ device, onClose }) {
   const run = useToastMutate();
   const update = useUpdateSettings(device.id);
   const remove = useRemoveDevice(device.id);
+  const owner = useIsOwner(); // only the owner can remove (unpair) a device
   const isClock = hasCap(device, CAP.CLOCK);
   const { data: alarmData } = useAlarms(hasCap(device, CAP.ALARM) ? device.id : null);
-  const noun = isSwitchBoard(device) ? 'switch' : 'clock';
+  const noun = deviceNoun(device);
+  const describe = (err) => describeError(err, undefined, noun);
   const home = isSwitchBoard(device) ? '/lights' : '/';
 
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -67,6 +70,7 @@ export function DeviceSettings({ device, onClose }) {
     run(update, patch, {
       action: 'save settings',
       success: 'Settings saved',
+      describe,
       onSuccess: onClose,
       onError: (err) => {
         if (fieldErrors(err).name) setNameError(fieldErrors(err).name);
@@ -84,7 +88,7 @@ export function DeviceSettings({ device, onClose }) {
         },
         onError: (err) => {
           if (err.code === ERR.DEVICE_UNREACHABLE) setUnreachable(true);
-          else toast.error(`Couldn't remove device — ${describeError(err)}`);
+          else toast.error(`Couldn't remove device — ${describe(err)}`);
         },
       },
     );
@@ -159,23 +163,25 @@ export function DeviceSettings({ device, onClose }) {
         </>
       )}
 
-      <section className="danger-zone" aria-labelledby="st-danger">
-        <h2 id="st-danger">Danger zone</h2>
-        <p>
-          {isSwitchBoard(device)
-            ? `Removing the switch deletes its ${device.channels === 1 ? 'light' : 'lights'} from this app. You'll need to pair it again to use it.`
-            : "Removing the clock deletes its alarms and history from this app. You'll need to pair it again to use it."}
-        </p>
-        <Button variant="danger-outline" onClick={() => setConfirming(true)}>
-          <Trash2 size={18} aria-hidden="true" />
-          Remove device
-        </Button>
-      </section>
+      {owner && (
+        <section className="danger-zone" aria-labelledby="st-danger">
+          <h2 id="st-danger">Danger zone</h2>
+          <p>
+            {isSwitchBoard(device)
+              ? `Removing the switch deletes its ${device.channels === 1 ? 'light' : 'lights'} from this app. You'll need to pair it again to use it.`
+              : "Removing the clock deletes its alarms and history from this app. You'll need to pair it again to use it."}
+          </p>
+          <Button variant="danger-outline" onClick={() => setConfirming(true)}>
+            <Trash2 size={18} aria-hidden="true" />
+            Remove device
+          </Button>
+        </section>
+      )}
 
       {confirming && (
         <ConfirmDialog
           destructive
-          title={unreachable ? `${noun === 'switch' ? 'Switch' : 'Clock'} didn't respond` : `Remove ${device.name}?`}
+          title={unreachable ? noResponseText(noun) : `Remove ${device.name}?`}
           icon={<Trash2 size={22} />}
           confirmLabel={unreachable ? 'Remove anyway' : 'Remove device'}
           loading={remove.isPending}

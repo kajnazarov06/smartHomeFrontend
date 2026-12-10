@@ -1,5 +1,6 @@
 import { ApiError } from '../api/client';
 import { CAP, DEVICE_TYPE } from '../lib/deviceTypes';
+import { ROLE } from '../lib/permissions';
 
 export function makeDevice(overrides = {}) {
   return {
@@ -51,4 +52,19 @@ export function makeBoard(overrides = {}) {
 /** A light (one channel of a switch board). */
 export function makeLight(overrides = {}) {
   return { id: 'SW-1-1', device_id: 'SW-1', channel: 1, name: 'Main room light', room: 'Living room', on: false, ...overrides };
+}
+
+/** The signed-in owner (sees everything, owner-only screens included). */
+export function makeOwner(overrides = {}) {
+  return { id: 1, username: 'alex', email: 'alex@example.com', role: ROLE.OWNER, ...overrides };
+}
+
+/** A signed-in member: sees only devices shared with them, per `device.permissions`. */
+export function makeMember(overrides = {}) {
+  return { id: 2, username: 'linh', email: null, role: ROLE.MEMBER, ...overrides };
+}
+
+/** A member as GET /api/members lists them. */
+export function makeMemberRow(overrides = {}) {
+  return { ...makeMember(), created_at: '2026-12-02T10:00:00Z', devices: [], ...overrides };
 }

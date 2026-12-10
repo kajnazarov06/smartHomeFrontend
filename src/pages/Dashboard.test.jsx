@@ -3,12 +3,12 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../api/endpoints';
 import { renderWithProviders } from '../test/utils';
-import { makeBoard, makeDevice, makeLight, unreachableError } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, makeMember, makeOwner, unreachableError } from '../test/fixtures';
 import { Dashboard } from './Dashboard';
 
 vi.mock('../api/endpoints');
 
-const render = (route = '/') => renderWithProviders(<Dashboard />, { route });
+const render = (route = '/', user = makeOwner()) => renderWithProviders(<Dashboard />, { route, user });
 
 describe('Dashboard', () => {
   it('shows skeletons while loading', () => {
@@ -69,5 +69,19 @@ describe('Dashboard', () => {
     render();
     await screen.findByText('Bedroom');
     expect(api.lights).not.toHaveBeenCalled();
+  });
+
+  it('gives a member no Add device, and says when nothing is shared yet', async () => {
+    api.devices.mockResolvedValue([]);
+    render('/', makeMember());
+    expect(await screen.findByText("The owner hasn't shared any devices with you yet.")).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Add/ })).not.toBeInTheDocument();
+  });
+
+  it('lists a member\'s shared devices without Add device', async () => {
+    api.devices.mockResolvedValue([makeDevice({ permissions: ['view'] })]);
+    render('/', makeMember());
+    expect(await screen.findByText('Bedroom')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add device' })).not.toBeInTheDocument();
   });
 });

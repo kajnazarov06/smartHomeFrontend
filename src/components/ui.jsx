@@ -1,5 +1,7 @@
-import { forwardRef, useId } from 'react';
-import { AlertCircle, AlertTriangle, Clock3 } from 'lucide-react';
+import { Children, cloneElement, forwardRef, useId } from 'react';
+import { AlertCircle, AlertTriangle, Clock3, Lock } from 'lucide-react';
+import { ROLE } from '../lib/permissions';
+import { describeError } from '../api/client';
 
 export function Spinner({ className = '' }) {
   return <span className={`spinner ${className}`} aria-hidden="true" />;
@@ -33,21 +35,56 @@ export const IconButton = forwardRef(function IconButton({ label, subtle, classN
   );
 });
 
-export function Toggle({ checked, onChange, label, disabled, ...rest }) {
+/** `locked`: shown but not usable for lack of a permission (stays focusable so its `Locked` tooltip can be read). */
+export function Toggle({ checked, onChange, label, disabled, locked = false, ...rest }) {
   return (
     <button
       type="button"
       role="switch"
       className="toggle"
       aria-checked={!!checked}
-      aria-label={label}
+      aria-label={locked ? `${label}, locked` : label}
+      aria-disabled={locked || undefined}
       disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
-        onChange?.(!checked);
+        if (!locked) onChange?.(!checked);
       }}
       {...rest}
     />
+  );
+}
+
+/**
+ * A single action the user can see but not use: its one child (rendered with `aria-disabled`) gets a hover/focus
+ * tooltip saying whom to ask. `icon` adds a small lock before it.
+ */
+export function Locked({ hint, icon = false, className = '', children }) {
+  const tipId = useId();
+  const child = Children.only(children);
+  return (
+    <span className={`tip-wrap locked ${className}`}>
+      {icon && <Lock size={14} className="lock-icon" aria-hidden="true" />}
+      {cloneElement(child, { 'aria-describedby': tipId })}
+      <span id={tipId} className="tooltip" role="tooltip">
+        {hint}
+      </span>
+    </span>
+  );
+}
+
+/** "Owner" / "Member" next to the user's name. */
+export function RoleBadge({ role }) {
+  if (!role) return null;
+  return <span className={`badge badge-role ${role === ROLE.OWNER ? 'owner' : ''}`}>{role === ROLE.OWNER ? 'Owner' : 'Member'}</span>;
+}
+
+/** Round avatar with the first letter of a name. */
+export function Initial({ name, size }) {
+  return (
+    <span className="avatar initial" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
+      {(name || '?').charAt(0).toUpperCase()}
+    </span>
   );
 }
 
@@ -183,5 +220,41 @@ export function Banner({ tone = 'error', children }) {
       {Icon && <Icon size={18} aria-hidden="true" />}
       <span>{children}</span>
     </div>
+  );
+}
+
+/**
+ * Empty or message state: optional `icon` (shown in a round badge) or `media` (shown as is), a title, a line of
+ * text and an `action`. `card={false}` when it sits inside another card.
+ */
+export function EmptyState({ icon, media, title, text, action, card = true, className = '', style }) {
+  return (
+    <div className={`${card ? 'card ' : ''}empty ${className}`} style={style}>
+      {icon && <span className="empty-icon">{icon}</span>}
+      {media}
+      {(title || text) && (
+        <div>
+          {title && <div className="empty-title">{title}</div>}
+          {text && <div className="empty-text">{text}</div>}
+        </div>
+      )}
+      {action}
+    </div>
+  );
+}
+
+/** A load error: `title`, the error's text and Try again. */
+export function ErrorState({ title, error, onRetry, ...rest }) {
+  return (
+    <EmptyState
+      title={title}
+      text={describeError(error)}
+      action={
+        <Button variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+      {...rest}
+    />
   );
 }

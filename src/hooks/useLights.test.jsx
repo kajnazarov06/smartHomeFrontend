@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { api } from '../api/endpoints';
 import { createTestQueryClient, deferred, queryWrapper } from '../test/utils';
-import { makeLight, unreachableError } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, unreachableError } from '../test/fixtures';
 import { qk } from './keys';
-import { useAllLightsOff, useUpdateLight } from './useLights';
+import { useAllLightsOff, useBoardLights, useUpdateLight } from './useLights';
 
 vi.mock('../api/endpoints');
 
@@ -55,5 +55,24 @@ describe('useAllLightsOff', () => {
     await waitFor(() => expect(lights(qc)).toEqual({ a: false, b: false }));
     await act(async () => req.reject(unreachableError()));
     await waitFor(() => expect(lights(qc)).toEqual({ a: false, b: true }));
+  });
+});
+
+describe('useBoardLights', () => {
+  const board = makeBoard();
+
+  it("doesn't ask for lights without a switch board", () => {
+    const { result } = renderHook(() => useBoardLights([makeDevice()]), { wrapper: queryWrapper(createTestQueryClient()) });
+    expect(result.current.boards).toEqual([]);
+    expect(result.current.lights).toEqual([]);
+    expect(api.lights).not.toHaveBeenCalled();
+  });
+
+  it('joins the lights with their board', async () => {
+    api.lights.mockResolvedValue([makeLight({ id: 'a', device_id: board.id })]);
+    const { result } = renderHook(() => useBoardLights([makeDevice(), board]), { wrapper: queryWrapper(createTestQueryClient()) });
+    expect(result.current.boards).toEqual([board]);
+    await waitFor(() => expect(result.current.lights).toHaveLength(1));
+    expect(result.current.lights[0]).toMatchObject({ id: 'a', online: true, board });
   });
 });

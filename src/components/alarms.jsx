@@ -2,14 +2,50 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, MoreVertical, Pencil, Trash2 } from 'lucide-react';
 import { DAY_LETTERS, DAY_NAMES, describeDays, pad2 } from '../lib/format';
 import { useDismiss } from '../lib/useDismiss';
-import { SelectField, Toggle } from './ui';
+import { PERM, lockHint } from '../lib/permissions';
+import { Locked, SelectField, Toggle } from './ui';
 
-/** Row: time, label, day letters, toggle, menu. Swipe left on phones to reveal Delete. */
-export function AlarmRow({ alarm, onEdit, onToggle, onDelete }) {
+/**
+ * Row: time, label, day letters, toggle, menu. Swipe left on phones to reveal Delete.
+ * `readOnly` (no Alarms permission): no edit, menu or swipe; the toggle is shown locked.
+ */
+export function AlarmRow({ alarm, onEdit, onToggle, onDelete, readOnly = false }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const days = new Set(alarm.days ?? []);
   const label = alarm.label || (days.size ? describeDays(alarm.days) : 'Once');
-  const swipe = useSwipeReveal(!alarm.pending);
+  const swipe = useSwipeReveal(!alarm.pending && !readOnly);
+  const toggleLabel = `Alarm ${alarm.time} ${alarm.enabled ? 'on' : 'off'}`;
+  const summary = (
+    <>
+      <span className="t num">{alarm.time}</span>
+      <span className="meta">
+        <span className="lbl">{label}</span>
+        <span className="daylets" aria-hidden="true">
+          {DAY_LETTERS.map((l, i) => (
+            <span key={i} className={days.has(i + 1) ? 'on' : ''}>
+              {l}
+            </span>
+          ))}
+        </span>
+      </span>
+    </>
+  );
+
+  if (readOnly) {
+    return (
+      <div className={`arow ${alarm.enabled ? '' : 'off'}`}>
+        <div className="arow-inner">
+          <div className="alink">
+            {summary}
+            <span className="sr-only">{describeDays(alarm.days)}</span>
+          </div>
+          <Locked hint={lockHint(PERM.ALARMS)} className="arow-lock">
+            <Toggle checked={alarm.enabled} label={toggleLabel} locked />
+          </Locked>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div ref={swipe.rowRef} className={`arow ${alarm.enabled ? '' : 'off'} ${alarm.pending ? 'pending' : ''} ${swipe.open ? 'swiped' : ''}`}>
@@ -33,24 +69,14 @@ export function AlarmRow({ alarm, onEdit, onToggle, onDelete }) {
           onClick={() => onEdit(alarm)}
           aria-label={`Edit alarm ${alarm.time}, ${label}, ${describeDays(alarm.days)}`}
         >
-          <span className="t num">{alarm.time}</span>
-          <span className="meta">
-            <span className="lbl">{label}</span>
-            <span className="daylets" aria-hidden="true">
-              {DAY_LETTERS.map((l, i) => (
-                <span key={i} className={days.has(i + 1) ? 'on' : ''}>
-                  {l}
-                </span>
-              ))}
-            </span>
-          </span>
+          {summary}
         </button>
 
         <Toggle
           checked={alarm.enabled}
           onChange={(v) => onToggle(alarm, v)}
           disabled={alarm.pending}
-          label={`Alarm ${alarm.time} ${alarm.enabled ? 'on' : 'off'}`}
+          label={toggleLabel}
         />
 
         <RowMenu

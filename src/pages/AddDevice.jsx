@@ -8,12 +8,20 @@ import { SCAN_TIMEOUT, usePairConfirm, usePairStart, useProbe, useScan } from '.
 import { useNow } from '../lib/useNow';
 import { formatCountdown } from '../lib/format';
 import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
-import { DEVICE_TYPE } from '../lib/deviceTypes';
+import { DEVICE_TYPE, deviceNoun } from '../lib/deviceTypes';
 import { LIGHT_NAME_SUGGESTIONS, ROOMS, describeSwitchError, isSwitchBoard, plural } from '../lib/lights';
 import { Modal } from '../components/Modal';
 import { Banner, Button, SelectField, Skeleton, Spinner, TextField } from '../components/ui';
 import { PairingCodeInput } from '../components/PairingCodeInput';
 import { useToast } from '../components/Toast';
+
+/** Used when a pairing_locked answer carries no Retry-After. */
+const PAIRING_LOCK_FALLBACK_S = 300;
+/** Pairing state for a clock that refuses codes for a while (`pairing_locked`). */
+const lockedPairing = (err) => ({
+  expiresAt: null,
+  lockedUntil: Date.now() + (err.retryAfter ?? PAIRING_LOCK_FALLBACK_S) * 1000,
+});
 
 const STEP = Object.freeze({ FIND: 'find', PAIR: 'pair', NAME: 'name', DONE: 'done' });
 // Stepper labels, in order. `DONE` has no dot: it comes after the last one.
@@ -48,10 +56,10 @@ export function AddDevice() {
       } catch (err) {
         if (err.code === ERR.PAIRING_LOCKED) {
           setTarget(t);
-          setPairing({ expiresAt: null, lockedUntil: Date.now() + (err.retryAfter ?? 300) * 1000 });
+          setPairing(lockedPairing(err));
           setStep(STEP.PAIR);
         } else {
-          setFindError(`${t.name || t.host}: ${describeError(err, "Couldn't start pairing")}`);
+          setFindError(`${t.name || t.host}: ${describeError(err, "Couldn't start pairing", deviceNoun(t))}`);
         }
       } finally {
         setStarting(null);
@@ -412,9 +420,9 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
         setTimeout(() => inputRef.current?.focus(0), 0);
       } else if (err.code === ERR.PAIRING_LOCKED) {
         setWrong(null);
-        setPairing({ expiresAt: null, lockedUntil: Date.now() + (err.retryAfter ?? 300) * 1000 });
+        setPairing(lockedPairing(err));
       } else {
-        setError(describeError(err, "Couldn't check the code"));
+        setError(describeError(err, "Couldn't check the code", noun));
       }
     }
   };
@@ -426,7 +434,8 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
     onRestart();
   };
 
-  const isSwitch = target?.type === DEVICE_TYPE.SWITCH;
+  const noun = deviceNoun(target);
+  const isSwitch = noun === 'switch';
   const name = isSwitch ? target.id : target?.name || 'your clock';
 
   return (
@@ -457,7 +466,7 @@ function PairStep({ target, pairing, setPairing, onRestart, restarting, onBack, 
           </span>
           <div style={{ fontSize: 16, fontWeight: 600 }}>Code expired</div>
           <div className="muted" style={{ fontSize: 14 }}>
-            Ask the {isSwitch ? 'switch' : 'clock'} for a fresh 6-digit code.
+            Ask the {noun} for a fresh 6-digit code.
           </div>
           <Button variant="primary" onClick={restart} loading={restarting}>
             Show a new code
