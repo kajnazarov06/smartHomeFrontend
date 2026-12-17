@@ -61,6 +61,10 @@ export const ERR = Object.freeze({
   PAIRING_LOCKED: 'pairing_locked',
   UNSUPPORTED_DEVICE_TYPE: 'unsupported_device_type',
   INVITATION_INVALID: 'invitation_invalid',
+  DEVICE_CONFLICT: 'device_conflict',
+  DRIVER_TEST_RUNNING: 'driver_test_running',
+  DRIVER_TEST_NOT_FOUND: 'driver_test_not_found',
+  DRIVER_STREAM_UNAVAILABLE: 'driver_stream_unavailable',
 });
 
 export class ApiError extends Error {
@@ -131,6 +135,10 @@ export function describeError(err, fallback = 'Something went wrong', noun = 'cl
       return 'This device type is not supported';
     case ERR.PAIRING_LOCKED:
       return 'Too many attempts';
+    case ERR.DRIVER_TEST_RUNNING:
+      return 'Another test is running on this device';
+    case ERR.DEVICE_CONFLICT:
+      return err.message || `${capitalize(noun)} is busy`;
     case ERR.INVITATION_INVALID:
       return 'This invitation link is invalid, expired or already used';
     default:

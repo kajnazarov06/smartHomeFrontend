@@ -82,17 +82,22 @@ export function Modal({ title, onClose, children, footer, className = '', labell
   );
 }
 
-export function SidePanel({ title, onClose, children, footer, cancelText }) {
+/** `subtitle` sits under the title; `tabs` (a tablist) under the head; `wide` makes it 640 px on desktop. */
+export function SidePanel({ title, subtitle, tabs, wide = false, onClose, children, footer, cancelText }) {
   const ref = useRef(null);
   const titleId = useId();
   useDialog(ref, onClose);
   return createPortal(
     <div className="scrim side" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <aside ref={ref} className="panel" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-        <div className="panel-head">
-          <h1 id={titleId}>{title}</h1>
+      <aside ref={ref} className={`panel ${wide ? 'panel-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <div className={`panel-head ${tabs ? 'has-tabs' : ''}`}>
+          <div className="panel-title">
+            <h1 id={titleId}>{title}</h1>
+            {subtitle && <p className="panel-sub">{subtitle}</p>}
+          </div>
           <CloseButton onClose={onClose} cancelText={cancelText} />
         </div>
+        {tabs}
         <div className="panel-body">{children}</div>
         {footer && <div className="panel-foot">{footer}</div>}
       </aside>

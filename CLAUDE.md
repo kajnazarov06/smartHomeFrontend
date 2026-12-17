@@ -77,6 +77,7 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `hooks/useAlarms.js` | `useAlarms` → `{alarms, stale}`, optimistic create/update/delete with rollback, `MAX_ALARMS` |
 | `hooks/useReadings.js` | `useReadings(id, RANGE.DAY \| RANGE.WEEK)` (`RANGE` = `'24h'`/`'7d'`) → `[{t, temperature, humidity}]` |
 | `hooks/useLights.js` | `useLights({enabled})`, `useBoardLights(devices)` → `{boards, lights, query}` (lights joined with their boards, fetched only while there is a board), `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
+| `hooks/useDrivers.js` | Hardware drivers: `useDrivers(id)` → `{drivers, stale, query}`, `useDriverWatch` (renews `/watch` while Data is open), `useUpdateDriverSettings`, `useSetDriverRunning` (optimistic), `useDriverRuns`, `useRunDriverTest`, `useStopDriverTest`, `applyDriverData` / `applyDriverTest` (Echo) |
 | `hooks/useHome.js` | Owner only: `useInvitations`, `useCreateInvitation` (url shown once), `useRevokeInvitation`, `useMembers`, `useSetMemberPermissions` (optimistic per device row), `useRemoveMember`, `memberPermissions` |
 | `hooks/usePairing.js` | Add device: `useScan` (start + poll fallback, `SCAN_TIMEOUT`), `useProbe`, `usePairStart`, `usePairConfirm` |
 | `hooks/useRealtime.js` | Echo `private-users.{id}` → writes into the query cache |
@@ -86,6 +87,7 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `lib/useNow.js` | One shared 1 s ticker for every clock and countdown |
 | `lib/useDismiss.js` | Close a menu/popover on outside press or Escape |
 | `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `groupByRoom`, `countOn`, `ROOMS`, `roomOptions`, `isLit`, `describeSwitchError` |
+| `lib/drivers.js` | Driver manifest helpers: `keyLabel` (labels from keys: manifests have none), `sampleTiles`, `controlFor`/`stepFor`, `changedSettings`, `testInput`, `runLog`, `mergeRunUpdate`, `RUN_STATUS`, `FIELD_TYPE` |
 | `lib/permissions.js` | `ROLE`, `PERM`, `isOwner(user)`, `can(device, perm)`, `lockHint`, `togglePermission` (View rule) |
 | `lib/deviceTypes.js` | `DEVICE_TYPE` (`device.type` values), `CAP` (`capabilities` values), `deviceNoun(device)` ("switch" / "clock" for user text) |
 | `lib/deviceName.js` | `DEVICE_NAME_MAX`, `deviceNameError()`: the device-name rule |
@@ -98,6 +100,7 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `components/lights.jsx` | LightsCard (dashboard) + skeleton, LightTile (press = toggle, pencil or long-press = rename + room), BoardRow, AllOffButton |
 | `components/PairingCodeInput.jsx` | 6 boxes: auto-advance, backspace, arrows, paste/autofill |
 | `components/AppShell.jsx` | TopBar, UserMenu, ConnectionBanner. Mounts `useRealtime` |
+| `components/drivers.jsx` | `DriverList` (Drivers tab of Device settings): one card per driver with Data / Settings / Test, stop confirm, run log |
 | `components/home.jsx` | `InvitationList` (rows + inline revoke confirm) |
 | `pages/` | `Auth` (SignIn/SignUp/InviteSignUp), `Home` (members + invitations tabs), `InviteMember`, `DeviceAccess` (per-member permission grid), `Dashboard`, `AddDevice` (nested route modal), `DeviceDetail`, `AlarmEditor`, `DeviceSettings` (fields by capability; also the switch-board panel), `Lights` |
 | `styles/global.css` | Design tokens as CSS variables on `:root` + all component classes + breakpoints |
@@ -105,7 +108,8 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 Routes: `/login`, `/register`, `/invite/:token`, `/` (dashboard), `/devices/add` (modal over the dashboard, owner),
 `/devices/:id`, `/lights` (a switch board's `/devices/:id` redirects there), `/home` (owner; `?tab=invitations`).
 Owner-only routes sit under `RequireOwner` in `App.jsx`.
-Settings and the alarm editor are local state inside Device detail, not routes.
+Settings and the alarm editor are local state inside Device detail, not routes. Device settings has two tabs: Device
+(needs Settings) and Drivers (View is enough, so the gear is open to every viewer).
 
 ## Conventions
 
@@ -113,11 +117,12 @@ Settings and the alarm editor are local state inside Device detail, not routes.
   and get data from hooks. The v2 mobile app is meant to reuse the hooks, so keep UI concerns (toasts,
   navigation) out of them: pass `onSuccess`/`onError` at the `mutate()` call site.
 - **Query keys:** `['user']`, `['auth-status']`, `['devices']`, `['device', id]`, `['alarms', id]`,
-  `['readings', id, range]`, `['discovery']`, `['lights']`. Change a device through `patchDeviceCache`/`storeDevice` so the list
+  `['readings', id, range]`, `['discovery']`, `['lights']`, `['drivers', id]` (`{data, meta}`), `['driver-runs', id, driverId]`. Change a device through `patchDeviceCache`/`storeDevice` so the list
   and detail stay in sync.
 - **Live data:** Echo events update the cache (`setQueryData`). Don't refetch on each push. Polling (15 s) only
   runs while the socket isn't `connected`. Event names have a leading dot: `.device.state`, `.device.status`,
-  `.discovery.finished`, `.alarm.ringing`, `.light.state`.
+  `.discovery.finished`, `.alarm.ringing`, `.light.state`, `.driver.data`, `.driver.test` (appended to its run),
+  `.drivers.updated` (refetch).
 - **Generic devices:** render from `type` + `capabilities` (`sensorsOf`, `sensorValue`, `hasCap`), never hard-code "clock"
   or a state field name. Compare types and capabilities against `DEVICE_TYPE` / `CAP`, never a string literal.
 - **Mutations with toasts:** use `useToastMutate()` from a component that stays mounted until the request
@@ -214,3 +219,12 @@ user has a switch board (pages use `useBoardLights`, which does this). Use `desc
    loading, empty, offline and error states. Check that the console has no errors.
 3. New backend route → add it to `api/endpoints.js` and wrap it in a hook. Don't call axios from components.
 4. Backend contract changed → update this file and the hooks, and keep `../smartHome/CLAUDE.md` as the reference.
+
+## Hardware drivers
+
+Design: canvas page "Device drivers" (D1–D7, DM1–DM3). Backend routes are in `../smartHome/CLAUDE.md`
+(`/api/devices/{id}/drivers…`). Everything renders from the manifest (`data_fields`, `settings_schema`,
+`tests[].inputs`); never hard-code a driver id or field. Permissions: View → Data, Control → start/stop and tests,
+Settings → driver settings (shown locked otherwise). Settings save inline ("Sent to device" / the device's reason),
+not with a toast. One test runs per device (409 `driver_test_running`). The design's `stop_effect` and per-field
+labels aren't in the API: the card quotes `description` and labels come from `keyLabel`.

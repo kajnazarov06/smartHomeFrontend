@@ -2,6 +2,8 @@ import { http, csrfCookie } from './client';
 
 const data = (res) => res.data;
 const unwrap = (res) => res.data?.data;
+const driverBase = (id, driverId) =>
+  `/api/devices/${encodeURIComponent(id)}/drivers${driverId ? `/${encodeURIComponent(driverId)}` : ''}`;
 
 export const api = {
   // Auth
@@ -52,6 +54,18 @@ export const api = {
   updateLight: (id, patch) => http.patch(`/api/lights/${encodeURIComponent(id)}`, patch).then(unwrap),
   allLightsOff: () => http.post('/api/lights/off', {}).then(unwrap),
   identifyLight: (id) => http.post(`/api/lights/${encodeURIComponent(id)}/identify`, {}),
+
+  // Hardware drivers of a device. `drivers` keeps `{data, meta: {stale}}`; tests answer 202 with a queued run.
+  drivers: (id) => http.get(driverBase(id)).then(data),
+  driver: (id, driverId) => http.get(driverBase(id, driverId)).then(data),
+  watchDriver: (id, driverId) => http.post(`${driverBase(id, driverId)}/watch`, {}).then(unwrap),
+  updateDriverSettings: (id, driverId, values) => http.put(`${driverBase(id, driverId)}/settings`, values).then(unwrap),
+  setDriverRunning: (id, driverId, running) => http.put(`${driverBase(id, driverId)}/state`, { running }).then(unwrap),
+  driverRuns: (id, driverId) => http.get(`${driverBase(id, driverId)}/tests`).then(unwrap),
+  driverRun: (id, driverId, runId) => http.get(`${driverBase(id, driverId)}/tests/${runId}`).then(unwrap),
+  runDriverTest: (id, driverId, test, input = {}) =>
+    http.post(`${driverBase(id, driverId)}/tests/${encodeURIComponent(test)}`, input).then(unwrap),
+  stopDriverTest: (id, driverId) => http.post(`${driverBase(id, driverId)}/tests/stop`, {}).then(unwrap),
 
   // Discovery & pairing
   discovery: () => http.get('/api/discovery').then(data),

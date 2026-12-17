@@ -27,6 +27,8 @@ export function forgetDevice(qc, id) {
   qc.removeQueries({ queryKey: qk.device(id) });
   qc.removeQueries({ queryKey: qk.alarms(id) });
   qc.removeQueries({ queryKey: qk.readings(id) });
+  qc.removeQueries({ queryKey: qk.drivers(id) });
+  qc.removeQueries({ queryKey: qk.driverRuns(id) });
   qc.setQueryData(qk.lights, (list) => (Array.isArray(list) ? list.filter((l) => l.device_id !== id) : list));
 }
 
@@ -75,7 +77,11 @@ export function useUpdateSettings(id) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (settings) => api.updateSettings(id, settings),
-    onSuccess: (device) => storeDevice(qc, device),
+    onSuccess: (device) => {
+      storeDevice(qc, device);
+      // Brightness is also the display driver's setting.
+      qc.invalidateQueries({ queryKey: qk.drivers(id) });
+    },
   });
 }
 

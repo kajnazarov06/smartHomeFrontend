@@ -193,20 +193,10 @@ function DetailHeader({ device, onOpenSettings }) {
       )}
       <StatusBadge status={device.online ? 'online' : 'offline'} />
       <span className="head-spacer" />
-      {canSettings ? (
-        <IconButton label="Device settings" onClick={onOpenSettings}>
-          <Settings size={20} />
-        </IconButton>
-      ) : (
-        <Locked hint={lockHint(PERM.SETTINGS)} className="tip-down">
-          <IconButton label="Device settings, locked" aria-disabled="true" className="locked-btn">
-            <Settings size={20} />
-            <span className="lockdot" aria-hidden="true">
-              <Lock size={10} strokeWidth={2.5} />
-            </span>
-          </IconButton>
-        </Locked>
-      )}
+      {/* Open for every viewer: without Settings the panel shows only the Drivers tab. */}
+      <IconButton label="Device settings" onClick={onOpenSettings}>
+        <Settings size={20} />
+      </IconButton>
     </div>
   );
 }

@@ -68,3 +68,84 @@ export function makeMember(overrides = {}) {
 export function makeMemberRow(overrides = {}) {
   return { ...makeMember(), created_at: '2026-12-02T10:00:00Z', devices: [], ...overrides };
 }
+
+/** A hardware driver as GET /api/devices/{id}/drivers lists it (the fake clock's DHT11). */
+export function makeDriver(overrides = {}) {
+  return {
+    id: 'dht11',
+    device_id: 'clk-1',
+    name: 'Room climate sensor',
+    kind: 'sensor',
+    model: 'DHT11',
+    bus: 'single-wire GPIO',
+    description: 'Temperature and humidity. Stopped: readings are null.',
+    pins: { data: 4 },
+    online: true,
+    running: true,
+    stoppable: true,
+    data_fields: [
+      { key: 'temperature_c', type: 'number', unit: '°C', description: 'Calibrated temperature' },
+      { key: 'humidity_pct', type: 'number', unit: '%', description: 'Calibrated humidity' },
+      { key: 'valid', type: 'bool', unit: null, description: 'False when the sensor did not answer' },
+    ],
+    sample: { temperature_c: 22.4, humidity_pct: 41, valid: true },
+    sample_at: new Date().toISOString(),
+    settings: { temperature_offset_c: 0, humidity_offset_pct: 0 },
+    settings_schema: [
+      { key: 'temperature_offset_c', type: 'number', unit: '°C', min: -10, max: 10, default: 0, description: 'Added to every temperature reading' },
+      { key: 'humidity_offset_pct', type: 'number', unit: '%', min: -20, max: 20, default: 0, description: 'Added to every humidity reading' },
+    ],
+    tests: [
+      {
+        id: 'read',
+        description: 'Reads the sensor several times',
+        stoppable: true,
+        inputs: [{ key: 'count', type: 'int', unit: null, min: 1, max: 30, default: 5, description: 'Number of readings' }],
+      },
+    ],
+    stream: { interval_ms: 2000 },
+    updated_at: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+/** The always-on RTC driver (can't be stopped). */
+export function makeRtcDriver(overrides = {}) {
+  return makeDriver({
+    id: 'rtc',
+    name: 'Real-time clock',
+    kind: 'clock',
+    model: 'DS3231',
+    bus: 'I2C (0x68)',
+    description: "Keeps the time without Wi-Fi. Can't be stopped.",
+    stoppable: false,
+    data_fields: [{ key: 'time', type: 'string', unit: null, description: 'Local time' }],
+    sample: { time: '2026-12-12T10:15:02', ntp_synced: true },
+    settings: { ntp_sync: true },
+    settings_schema: [{ key: 'ntp_sync', type: 'bool', unit: null, default: true, description: 'Sync from NTP every 6 h' }],
+    tests: [{ id: 'ntp_sync', description: 'Syncs from NTP now', stoppable: false, inputs: [] }],
+    ...overrides,
+  });
+}
+
+/** A test run as GET …/tests lists it. */
+export function makeRun(overrides = {}) {
+  return {
+    id: 12,
+    test: 'read',
+    input: { count: 2 },
+    status: 'passed',
+    message: null,
+    elapsed_ms: 2010,
+    events: [
+      { event: 'start', driver: 'dht11', test: 'read', input: { count: 2 }, stoppable: true },
+      { event: 'log', level: 'info', elapsed_ms: 3, message: 'reading 1/2: 22.4 °C, 41 %' },
+      { event: 'end', result: 'passed', elapsed_ms: 2010, message: null },
+    ],
+    user_id: 1,
+    created_at: '2026-12-12T10:20:00+00:00',
+    started_at: '2026-12-12T10:20:00+00:00',
+    finished_at: '2026-12-12T10:20:02+00:00',
+    ...overrides,
+  };
+}

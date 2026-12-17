@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { getEcho } from '../lib/echo';
 import { connection } from '../lib/connection';
 import { createTestQueryClient, queryWrapper } from '../test/utils';
-import { makeBoard, makeDevice, makeLight } from '../test/fixtures';
+import { makeBoard, makeDevice, makeDriver, makeLight, makeRun } from '../test/fixtures';
 import { useRealtime } from './useRealtime';
 
 vi.mock('../lib/echo');
@@ -120,5 +120,40 @@ describe('useRealtime', () => {
     const { qc, handlers } = setup();
     act(() => handlers['.device.permissions']({ device_id: 'new-1', permissions: ['view'] }));
     expect(qc.getQueryState(['devices']).isInvalidated).toBe(true);
+  });
+
+  it('writes pushed driver samples into the drivers cache', () => {
+    const { qc, handlers } = setup();
+    qc.setQueryData(['drivers', 'clk-1'], { data: [makeDriver()], meta: { stale: false } });
+    act(() =>
+      handlers['.driver.data']({
+        device_id: 'clk-1',
+        driver_id: 'dht11',
+        online: true,
+        running: true,
+        sample: { temperature_c: 23.1, humidity_pct: 40, valid: true },
+        sample_at: '2026-12-12T10:15:04+00:00',
+      }),
+    );
+    const driver = qc.getQueryData(['drivers', 'clk-1']).data[0];
+    expect(driver.sample.temperature_c).toBe(23.1);
+    expect(driver.sample_at).toBe('2026-12-12T10:15:04+00:00');
+  });
+
+  it('appends pushed test progress to its run', () => {
+    const { qc, handlers } = setup();
+    qc.setQueryData(['driver-runs', 'clk-1', 'dht11'], [makeRun({ id: 13, status: 'queued', events: null })]);
+    const event = { event: 'log', level: 'info', elapsed_ms: 2005, message: 'reading 2/3' };
+    act(() => handlers['.driver.test']({ device_id: 'clk-1', driver_id: 'dht11', run: { id: 13, status: 'running' }, event }));
+    expect(qc.getQueryData(['driver-runs', 'clk-1', 'dht11'])[0]).toMatchObject({ status: 'running', events: [event] });
+  });
+
+  it('refetches the drivers when the backend says they changed', () => {
+    const { qc, handlers } = setup();
+    qc.setQueryData(['drivers', 'clk-1'], { data: [], meta: {} });
+    act(() => {
+      handlers['.drivers.updated']({ device_id: 'clk-1' });
+    });
+    expect(qc.getQueryState(['drivers', 'clk-1']).isInvalidated).toBe(true);
   });
 });

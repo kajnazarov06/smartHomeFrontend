@@ -14,6 +14,7 @@ function setup(device = makeDevice(), alarms = [makeAlarm(), makeAlarm({ id: 2 }
   queryClient.setQueryData(['device', device.id], device);
   queryClient.setQueryData(['alarms', device.id], alarmsResponse(alarms));
   api.alarms.mockResolvedValue(alarmsResponse(alarms));
+  api.drivers.mockResolvedValue({ data: [], meta: { stale: false } });
   const onClose = vi.fn();
   renderWithProviders(<DeviceSettings device={device} onClose={onClose} />, {
     route: '/devices/clk-1',

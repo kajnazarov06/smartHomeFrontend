@@ -224,14 +224,16 @@ describe('DeviceDetail — member permissions', () => {
   const asMember = (permissions, alarms = [makeAlarm()]) =>
     setup({ device: makeDevice({ permissions }), alarms, user: makeMember() });
 
-  it('locks Settings and hides rename without the Settings permission', async () => {
+  it('opens settings on the Drivers tab and hides rename without the Settings permission', async () => {
     asMember(['view']);
-    const settings = screen.getByRole('button', { name: 'Device settings, locked' });
-    expect(settings).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Ask the owner for Settings access.');
+    api.drivers.mockResolvedValue({ data: [], meta: { stale: false } });
     expect(screen.queryByRole('button', { name: 'Rename device' })).not.toBeInTheDocument();
-    await userEvent.click(settings);
-    expect(screen.queryByRole('dialog', { name: 'Device settings' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Device settings' }));
+    const panel = screen.getByRole('dialog', { name: 'Device settings' });
+    expect(within(panel).getByRole('tab', { name: /Drivers/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(panel).getByRole('tab', { name: 'Device' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(panel).queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+    expect(await within(panel).findByText('No drivers reported')).toBeInTheDocument();
   });
 
   it('shows alarms read-only without the Alarms permission', async () => {
