@@ -49,11 +49,13 @@ export const api = {
     http.put(`/api/devices/${encodeURIComponent(id)}/alarms/${alarmId}`, patch).then(unwrap),
   deleteAlarm: (id, alarmId) => http.delete(`/api/devices/${encodeURIComponent(id)}/alarms/${alarmId}`),
 
-  // Lights: one per switch-board channel
+  // Lights: one per switch-board button. No on/off is stored. A press is queued: 202 with the press
+  // `{id, status: queued, …}`; its result comes as `.light.pressed` or from `lightPress` (polling fallback).
   lights: () => http.get('/api/lights').then(unwrap),
   updateLight: (id, patch) => http.patch(`/api/lights/${encodeURIComponent(id)}`, patch).then(unwrap),
-  allLightsOff: () => http.post('/api/lights/off', {}).then(unwrap),
-  identifyLight: (id) => http.post(`/api/lights/${encodeURIComponent(id)}/identify`, {}),
+  pressLight: (id) => http.post(`/api/lights/${encodeURIComponent(id)}/press`, {}).then(unwrap),
+  lightPress: (id, pressId) =>
+    http.get(`/api/lights/${encodeURIComponent(id)}/presses/${encodeURIComponent(pressId)}`).then(unwrap),
 
   // Hardware drivers of a device. `drivers` keeps `{data, meta: {stale}}`; tests answer 202 with a queued run.
   drivers: (id) => http.get(driverBase(id)).then(data),

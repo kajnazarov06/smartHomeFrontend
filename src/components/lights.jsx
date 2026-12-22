@@ -1,58 +1,53 @@
-import { useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, Lightbulb, Lock, Pencil, Power, Settings } from 'lucide-react';
-import { useAllLightsOff, useUpdateLight } from '../hooks/useLights';
+import { usePressLight, useUpdateLight } from '../hooks/useLights';
 import { useNow } from '../lib/useNow';
 import { rssiToBars, timeAgo } from '../lib/format';
 import { DEVICE_NAME_MAX } from '../lib/deviceName';
-import { countOn, describeSwitchError, isLit, lightNameError, plural } from '../lib/lights';
+import { describePress, describeSwitchError, lightNameError, plural } from '../lib/lights';
 import { PERM, can, lockHint } from '../lib/permissions';
-import { Button, IconButton, Locked, SelectField, Skeleton, StatusBadge, TextField, Toggle, WifiIndicator } from './ui';
+import { Button, IconButton, Locked, SelectField, Skeleton, Spinner, StatusBadge, TextField, WifiIndicator } from './ui';
 import { useToastMutate } from './Toast';
-
-const lightState = (l) => (!l.online ? 'Offline' : l.on ? 'On' : 'Off');
 
 /** A light's permissions are its board's (`light.board` from `withBoards`). */
 const canControl = (light) => can(light.board, PERM.CONTROL);
 
-/**
- * Toggle one light with an error toast + Retry. One mutation per light, so the toast of an earlier
- * toggle isn't dropped when another light is switched before it settles.
- */
-function useToggleLight(light) {
-  const run = useToastMutate();
-  const update = useUpdateLight();
-  return () =>
-    run(update, { id: light.id, on: !light.on }, {
-      action: `turn ${light.on ? 'off' : 'on'} ${light.name}`,
-      describe: describeSwitchError,
-    });
-}
+/** How long the board's answer to a press stays on screen. It is a snapshot: the wall switch can change it. */
+const ANSWER_MS = 4000;
 
 /**
- * "All off" for a list of joined lights; disabled while none of them is on. The server only switches the lights
- * the user has Control on, so only those count, and without any the button is hidden.
+ * Press one light's button with an error toast + Retry. One mutation per light, so the toast of an earlier press
+ * isn't dropped when another light is pressed before it settles. `answer` is the board's `on` for the last press
+ * (`true`/`false`/`null`) for a few seconds, then `undefined`.
  */
-export function AllOffButton({ lights, compact = false }) {
+function useLightPress(light) {
   const run = useToastMutate();
-  const allOff = useAllLightsOff();
-  const mine = lights.filter(canControl);
-  const ids = mine.filter(isLit).map((l) => l.id);
-  if (mine.length === 0) return null;
-  return (
-    <Button
-      variant="secondary"
-      className={compact ? 'btn-sm' : ''}
-      disabled={ids.length === 0}
-      loading={allOff.isPending}
-      onClick={() =>
-        run(allOff, ids, { action: 'turn off the lights', success: 'All lights turned off', describe: describeSwitchError })
-      }
-    >
-      {!compact && <Power size={18} strokeWidth={1.75} aria-hidden="true" />}
-      All off
-    </Button>
-  );
+  const mutation = usePressLight();
+  const [answer, setAnswer] = useState(undefined);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const press = () => {
+    clearTimeout(timer.current);
+    setAnswer(undefined);
+    run(mutation, light.id, {
+      action: `press ${light.name}`,
+      describe: describeSwitchError,
+      onSuccess: (press) => {
+        setAnswer(press?.on ?? null);
+        timer.current = setTimeout(() => setAnswer(undefined), ANSWER_MS);
+      },
+    });
+  };
+  return { press, pressing: mutation.isPending, answer };
+}
+
+/** Status line of a light: offline, the press in flight, or what the last press did. */
+function pressStatus(light, { pressing, answer }) {
+  if (!light.online) return 'Offline';
+  if (pressing) return 'Pressing…';
+  return answer === undefined ? null : describePress(answer);
 }
 
 /* ---------------- Dashboard card ---------------- */
@@ -60,18 +55,34 @@ export function AllOffButton({ lights, compact = false }) {
 const CARD_ROWS = 4;
 
 function LightRow({ light }) {
-  const toggle = useToggleLight(light);
+  const p = useLightPress(light);
+  const sub = pressStatus(light, p) ?? (light.room || light.board?.name);
+  const control = canControl(light);
+  const button = (
+    <IconButton
+      label={control ? `Press ${light.name}` : `Press ${light.name}, locked`}
+      className={`lpress ${p.answer === true ? 'on' : ''}`}
+      onClick={() => control && p.press()}
+      disabled={!light.online || p.pressing}
+      aria-disabled={control ? undefined : true}
+      aria-busy={p.pressing || undefined}
+    >
+      {p.pressing ? <Spinner /> : <Power size={18} strokeWidth={1.75} aria-hidden="true" />}
+    </IconButton>
+  );
   return (
     <div className="lrow">
       <span className={`lrow-meta ${light.online ? '' : 'dimmed'}`}>
         <span className="n">{light.name}</span>
-        <span className="s">{[light.room, light.online ? null : 'Offline'].filter(Boolean).join(' · ') || light.board?.name}</span>
+        <span className={`s ${p.answer === true ? 'lit' : ''}`} aria-live="polite">
+          {sub}
+        </span>
       </span>
-      {canControl(light) ? (
-        <Toggle checked={isLit(light)} onChange={toggle} label={light.name} disabled={!light.online} />
+      {control ? (
+        button
       ) : (
         <Locked hint={lockHint(PERM.CONTROL)} icon>
-          <Toggle checked={isLit(light)} label={light.name} locked />
+          {button}
         </Locked>
       )}
     </div>
@@ -80,22 +91,20 @@ function LightRow({ light }) {
 
 /** One card for every light on the dashboard. `lights` are joined with their boards (`withBoards`). */
 export function LightsCard({ lights }) {
-  const on = countOn(lights);
   return (
     <section className="dcard lcard" aria-labelledby="lights-card-title">
       <div className="dcard-head">
         <Link to="/lights" id="lights-card-title" className="lcard-title">
-          <span className={`lcard-icon ${on ? 'on' : ''}`}>
+          <span className="lcard-icon">
             <Lightbulb size={18} strokeWidth={1.75} aria-hidden="true" />
           </span>
           Lights
           <ChevronRight size={16} className="muted" aria-hidden="true" />
         </Link>
-        <AllOffButton lights={lights} compact />
       </div>
       <div className="lcard-count">
-        <span className="num big">{on}</span>
-        <span className="muted">of {lights.length} on</span>
+        <span className="num big">{lights.length}</span>
+        <span className="muted">{lights.length === 1 ? 'light' : 'lights'}</span>
       </div>
       <div>
         {lights.length === 0 ? (
@@ -121,7 +130,7 @@ export function LightsCardSkeleton() {
       {[0, 1, 2].map((i) => (
         <div className="lrow" key={i}>
           <Skeleton width={140} height={14} />
-          <Skeleton width={52} height={32} radius={16} />
+          <Skeleton width={44} height={44} radius={12} />
         </div>
       ))}
     </div>
@@ -132,7 +141,7 @@ export function LightsCardSkeleton() {
 
 const LONG_PRESS_MS = 550;
 
-/** Long-press (touch) opens rename; the click that ends the press is swallowed so it doesn't toggle. */
+/** Long-press (touch) opens rename; the click that ends the press is swallowed so it doesn't press the button. */
 function useLongPress(onLongPress) {
   const timer = useRef(null);
   const fired = useRef(false);
@@ -213,15 +222,20 @@ function RenameLightForm({ light, rooms, onSave, onCancel }) {
   );
 }
 
-/** A light on the Lights page: press to switch, pencil (or long-press on touch) to rename. */
+/**
+ * A light on the Lights page: press to press its button on the board (which then shows what the board answered for
+ * a moment), pencil (or long-press on touch) to rename.
+ */
 export function LightTile({ light, rooms }) {
   const [editing, setEditing] = useState(false);
-  const toggle = useToggleLight(light);
+  const p = useLightPress(light);
+  const statusId = useId();
   const run = useToastMutate();
   const update = useUpdateLight(); // lives here, not in the form: the form closes before the request settles
   const press = useLongPress(() => setEditing(true));
   const { consumeClick, ...pressHandlers } = press;
-  const lit = isLit(light);
+  const lit = p.answer === true;
+  const status = pressStatus(light, p) ?? 'Ready';
   const control = canControl(light);
   const rename = can(light.board, PERM.SETTINGS);
 
@@ -243,11 +257,12 @@ export function LightTile({ light, rooms }) {
     <button
       type="button"
       className={`ltile ${lit ? 'on' : ''} ${control ? '' : 'locked'}`}
-      aria-pressed={lit}
-      aria-label={`${light.name}, ${lightState(light)}${control ? '' : ', locked'}`}
+      aria-label={`Press ${light.name}${control ? '' : ', locked'}`}
+      aria-describedby={statusId}
       aria-disabled={control ? undefined : true}
+      aria-busy={p.pressing || undefined}
       disabled={!light.online}
-      onClick={() => control && !consumeClick() && toggle()}
+      onClick={() => control && !consumeClick() && !p.pressing && p.press()}
       {...(rename ? pressHandlers : {})}
     >
       <span className={`ltile-icon ${lit ? 'on' : ''} ${light.online ? '' : 'dimmed'}`}>
@@ -255,7 +270,9 @@ export function LightTile({ light, rooms }) {
       </span>
       <span className="ltile-meta">
         <span className={`n ${light.online ? '' : 'dimmed'}`}>{light.name}</span>
-        <span className={`s ${!light.online ? 'off' : lit ? 'lit' : ''}`}>{lightState(light)}</span>
+        <span id={statusId} className={`s ${!light.online ? 'off' : lit ? 'lit' : ''}`} aria-live="polite">
+          {status}
+        </span>
       </span>
       {!control && <Lock size={14} className="ltile-lock" aria-hidden="true" />}
     </button>
@@ -281,12 +298,13 @@ export function LightTile({ light, rooms }) {
 
 /* ---------------- Switch boards ---------------- */
 
-export function BoardRow({ device, onSettings }) {
+/** A switch board under Lights; `buttons` = how many of its lights the user sees. */
+export function BoardRow({ device, buttons, onSettings }) {
   const now = useNow();
   const online = !!device.online;
   const meta = [
     device.id,
-    plural(device.channels ?? 1, 'channel'),
+    buttons ? plural(buttons, 'button') : null,
     online ? device.last_ip : `last seen ${timeAgo(device.last_seen_at, now)}`,
   ]
     .filter(Boolean)

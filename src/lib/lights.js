@@ -1,8 +1,9 @@
 import { describeError } from '../api/client';
 import { CAP } from './deviceTypes';
 
-// Lights are the channels of switch boards. A board is a device with the `switch` capability; a light
-// carries `device_id` + `channel`, and its online state is its board's.
+// Lights are the buttons of switch boards. A board is a device with the `switch` capability; a light carries
+// `device_id` + `button`, and its online state is its board's. The board owns on/off: the app only presses a
+// button and shows what the board answered, it never knows whether a light is on.
 
 export const ROOMS = ['Living room', 'Bedroom', 'Kitchen', 'Hallway', 'Bathroom'];
 export const OTHER_ROOM = 'Other';
@@ -19,11 +20,15 @@ export function withBoards(lights = [], devices = []) {
   });
 }
 
-/** A light is lit when it is on and its board is reachable. */
-export const isLit = (light) => !!(light.on && light.online);
+/** Lights of one board, in button order. */
+export const lightsOf = (lights = [], deviceId) =>
+  lights.filter((l) => l.device_id === deviceId).sort((a, b) => a.button - b.button);
 
-/** Lights that are on and reachable. */
-export const countOn = (lights) => lights.filter(isLit).length;
+/** "Button 2" is the name the backend gives a button the board didn't name. */
+export const isDefaultLightName = (light) => light.name === `Button ${light.button}`;
+
+/** What a press did, from the board's answer `on` (`null` = it didn't say). */
+export const describePress = (on) => (on === true ? 'Turned on' : on === false ? 'Turned off' : 'Pressed');
 
 /** `[{room, lights}]` in the order rooms first appear; lights without a room go last under "Other". */
 export function groupByRoom(lights) {

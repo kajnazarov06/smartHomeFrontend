@@ -4,8 +4,8 @@ import { ArrowLeft, Lightbulb, Plus } from 'lucide-react';
 import { useIsOwner } from '../hooks/useAuth';
 import { useDevices } from '../hooks/useDevices';
 import { useBoardLights } from '../hooks/useLights';
-import { countOn, groupByRoom, plural, roomOptions } from '../lib/lights';
-import { AllOffButton, BoardRow, LightTile } from '../components/lights';
+import { groupByRoom, lightsOf, plural, roomOptions } from '../lib/lights';
+import { BoardRow, LightTile } from '../components/lights';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui';
 import { DeviceSettings } from './DeviceSettings';
 
@@ -29,19 +29,11 @@ export function Lights() {
         <div className="lights-title">
           <h1>Lights</h1>
           {!pending && !failed && boards.length > 0 && (
-            <p className="page-sub hide-m" style={{ marginTop: 2 }}>
-              <span className="num" style={{ color: 'var(--text)' }}>
-                {countOn(lights)}
-              </span>{' '}
-              of {lights.length} on · {plural(boards.length, 'switch board')}
+            <p className="page-sub" style={{ marginTop: 2 }}>
+              {plural(lights.length, 'light')} · {plural(boards.length, 'switch board')}
             </p>
           )}
         </div>
-        {!pending && lights.length > 0 && (
-          <span className="hide-m">
-            <AllOffButton lights={lights} />
-          </span>
-        )}
         {owner && (
           <Link to="/devices/add" className="btn btn-primary add-btn">
             <Plus size={18} aria-hidden="true" />
@@ -68,7 +60,7 @@ export function Lights() {
           title="No lights yet"
           text={
             owner
-              ? 'Add a smart switch on your home Wi-Fi. Each of its switches becomes a light here.'
+              ? 'Add a smart switch on your home Wi-Fi. Each of its buttons becomes a light here.'
               : "The owner hasn't shared any switches with you yet. This page updates when they do."
           }
           action={
@@ -82,13 +74,6 @@ export function Lights() {
         />
       ) : (
         <>
-          <div className="lights-summary show-m">
-            <span className="lcard-count">
-              <span className="num big">{countOn(lights)}</span>
-              <span className="muted">of {lights.length} on</span>
-            </span>
-            <AllOffButton lights={lights} />
-          </div>
           {groupByRoom(lights).map(({ room, lights: inRoom }) => (
             <section key={room} className="room" aria-label={room}>
               <h2>
@@ -110,7 +95,7 @@ export function Lights() {
               </p>
             </div>
             {boards.map((b) => (
-              <BoardRow key={b.id} device={b} onSettings={() => setSettingsId(b.id)} />
+              <BoardRow key={b.id} device={b} buttons={lightsOf(lights, b.id).length} onSettings={() => setSettingsId(b.id)} />
             ))}
           </section>
         </>
@@ -123,7 +108,7 @@ export function Lights() {
 
 function roomSummary(lights) {
   if (lights.every((l) => !l.online)) return 'Offline';
-  return `${countOn(lights)} of ${lights.length} on`;
+  return plural(lights.length, 'light');
 }
 
 function LightsSkeleton() {

@@ -5,6 +5,7 @@ import { connection } from '../lib/connection';
 import { forgetDevice, patchDeviceCache } from './useDevices';
 import { patchLights } from './useLights';
 import { applyDriverData, applyDriverTest } from './useDrivers';
+import { settlePress } from '../lib/lightPresses';
 import { qk } from './keys';
 
 /**
@@ -53,12 +54,13 @@ export function useRealtime(userId, { onAlarmRinging, onAccessLost } = {}) {
           finishedAt: Date.now(),
         }));
       })
-      .listen('.light.state', ({ light }) => {
+      .listen('.light.updated', ({ light }) => {
         if (light?.id) patchLights(qc, (l) => l.id === light.id, (l) => ({ ...l, ...light }));
       })
       .listen('.driver.data', (payload) => applyDriverData(qc, payload))
       .listen('.driver.test', (payload) => applyDriverTest(qc, payload))
       .listen('.drivers.updated', ({ device_id }) => qc.invalidateQueries({ queryKey: qk.drivers(device_id) }))
+      .listen('.light.pressed', ({ press }) => settlePress(press))
       .listen('.device.permissions', ({ device_id, permissions }) => {
         const known = qc.getQueryData(qk.devices)?.find((d) => d.id === device_id);
         if (!permissions?.length) {

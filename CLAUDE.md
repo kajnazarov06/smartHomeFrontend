@@ -76,7 +76,7 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `hooks/useDevices.js` | `useDevices`, `useDevice`, rename/settings/remove mutations, `patchDeviceCache`, `storeDevice` |
 | `hooks/useAlarms.js` | `useAlarms` → `{alarms, stale}`, optimistic create/update/delete with rollback, `MAX_ALARMS` |
 | `hooks/useReadings.js` | `useReadings(id, RANGE.DAY \| RANGE.WEEK)` (`RANGE` = `'24h'`/`'7d'`) → `[{t, temperature, humidity}]` |
-| `hooks/useLights.js` | `useLights({enabled})`, `useBoardLights(devices)` → `{boards, lights, query}` (lights joined with their boards, fetched only while there is a board), `useUpdateLight` (`{id, on?, name?, room?}`, optimistic, rolls back only that light), `useAllLightsOff(ids)`, `useIdentifyLight`, `patchLights` |
+| `hooks/useLights.js` | `useLights({enabled})`, `useBoardLights(devices)` → `{boards, lights, query}` (lights joined with their boards, fetched only while there is a board), `useUpdateLight` (`{id, name?, room?}`, optimistic, rolls back only that light), `usePressLight` (`mutate(id)`: queues the press, stays pending until `.light.pressed` or a poll says it ended → final press with the board's `on`; `failed` rejects with `error.code`; not cached), `waitForPress`, `patchLights` |
 | `hooks/useDrivers.js` | Hardware drivers: `useDrivers(id)` → `{drivers, stale, query}`, `useDriverWatch` (renews `/watch` while Data is open), `useUpdateDriverSettings`, `useSetDriverRunning` (optimistic), `useDriverRuns`, `useRunDriverTest`, `useStopDriverTest`, `applyDriverData` / `applyDriverTest` (Echo) |
 | `hooks/useHome.js` | Owner only: `useInvitations`, `useCreateInvitation` (url shown once), `useRevokeInvitation`, `useMembers`, `useSetMemberPermissions` (optimistic per device row), `useRemoveMember`, `memberPermissions` |
 | `hooks/usePairing.js` | Add device: `useScan` (start + poll fallback, `SCAN_TIMEOUT`), `useProbe`, `usePairStart`, `usePairConfirm` |
@@ -84,9 +84,10 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `lib/connection.js` | Store for server reachability (+ `/up` probe while down) and socket state (`useConnection`) |
 | `lib/echo.js` | Laravel Echo (Reverb) on the page's own host/port. Private-channel auth via axios to `/api/broadcasting/auth` |
 | `lib/format.js` | Clock/date in device tz, `describeDays`, `rssiToBars`, `timeAgo`, countdowns, `describeNextAlarm` |
+| `lib/lightPresses.js` | Results of queued light presses: `settlePress(press)` (from `.light.pressed` or a poll), `onPressFinal(id, fn)`, `PRESS_STATUS`. Keeps a result that beats the POST's answer for 60 s |
 | `lib/useNow.js` | One shared 1 s ticker for every clock and countdown |
 | `lib/useDismiss.js` | Close a menu/popover on outside press or Escape |
-| `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `groupByRoom`, `countOn`, `ROOMS`, `roomOptions`, `isLit`, `describeSwitchError` |
+| `lib/lights.js` | `isSwitchBoard`, `withBoards` (light online = its board's), `lightsOf(lights, deviceId)`, `groupByRoom`, `ROOMS`, `roomOptions`, `isDefaultLightName`, `describePress(on)`, `describeSwitchError` |
 | `lib/drivers.js` | Driver manifest helpers: `keyLabel` (labels from keys: manifests have none), `sampleTiles`, `controlFor`/`stepFor`, `changedSettings`, `testInput`, `runLog`, `mergeRunUpdate`, `RUN_STATUS`, `FIELD_TYPE` |
 | `lib/permissions.js` | `ROLE`, `PERM`, `isOwner(user)`, `can(device, perm)`, `lockHint`, `togglePermission` (View rule) |
 | `lib/deviceTypes.js` | `DEVICE_TYPE` (`device.type` values), `CAP` (`capabilities` values), `deviceNoun(device)` ("switch" / "clock" for user text) |
@@ -97,7 +98,7 @@ Add device flow; its pairing code is printed in `docker logs fake-clock`.
 | `components/device.jsx` | ClockDisplay, SensorTile, DeviceCard (+ skeleton, DeviceGridSkeleton), `sensorsOf`, `sensorValue`, `hasCap` |
 | `components/HistoryChart.jsx` | Recharts, two Y axes, 24 h / 7 d tabs, empty + skeleton states |
 | `components/alarms.jsx` | AlarmRow (+ row menu, swipe to delete), DayPicker (ISO days + presets), TimePicker (24 h, arrows/wheel/typing), SnoozeSelect, `DEFAULT_SNOOZE` |
-| `components/lights.jsx` | LightsCard (dashboard) + skeleton, LightTile (press = toggle, pencil or long-press = rename + room), BoardRow, AllOffButton |
+| `components/lights.jsx` | LightsCard (dashboard) + skeleton, LightTile (press = press the board button and show its answer for 4 s, pencil or long-press = rename + room), BoardRow |
 | `components/PairingCodeInput.jsx` | 6 boxes: auto-advance, backspace, arrows, paste/autofill |
 | `components/AppShell.jsx` | TopBar, UserMenu, ConnectionBanner. Mounts `useRealtime` |
 | `components/drivers.jsx` | `DriverList` (Drivers tab of Device settings): one card per driver with Data / Settings / Test, stop confirm, run log |
@@ -121,15 +122,16 @@ Settings and the alarm editor are local state inside Device detail, not routes. 
   and detail stay in sync.
 - **Live data:** Echo events update the cache (`setQueryData`). Don't refetch on each push. Polling (15 s) only
   runs while the socket isn't `connected`. Event names have a leading dot: `.device.state`, `.device.status`,
-  `.discovery.finished`, `.alarm.ringing`, `.light.state`, `.driver.data`, `.driver.test` (appended to its run),
-  `.drivers.updated` (refetch).
+  `.discovery.finished`, `.alarm.ringing`, `.light.updated`, `.light.pressed`, `.driver.data`, `.driver.test`
+  (appended to its run), `.drivers.updated` (refetch).
 - **Generic devices:** render from `type` + `capabilities` (`sensorsOf`, `sensorValue`, `hasCap`), never hard-code "clock"
   or a state field name. Compare types and capabilities against `DEVICE_TYPE` / `CAP`, never a string literal.
 - **Mutations with toasts:** use `useToastMutate()` from a component that stays mounted until the request
   settles (TanStack drops `mutate()` callbacks of an unmounted component). That's why the alarm editor hands
   delete to the alarms card via `onDelete`.
 - **Errors:** branch on `err.code` against `ERR.*` (`device_unreachable`, `device_unauthorized`, `device_rejected`,
-  `invalid_pairing_code` + `data.attempts_left`, `pairing_locked` + `retryAfter`, `unsupported_device_type`) and on
+  `invalid_pairing_code` + `data.attempts_left`, `pairing_locked` + `retryAfter`, `unsupported_device_type`,
+  `press_expired`) and on
   422 `err.errors` (`fieldErrors(err)` → `{field: first message}`). Show user text via `describeError()`.
 - **Alarms:** offline-first. The backend DB is the source of truth for user changes. A write to an unreachable
   clock answers 202 and stays `sync_status: pending` until the clock is back. Writes are optimistic and roll back
@@ -170,19 +172,28 @@ Design: canvas row "Smart switches — one Lights group" (S1 dashboard card, S2 
 The backend implements the contract below (`LightController`). Test without hardware with the fake switch board
 (`make fake-switch` in `../smartHome`, see its CLAUDE.md).
 
-Contract (move it to `../smartHome/CLAUDE.md`):
-- A switch board is a device: `type: "switch"`, `type_label`, `capabilities: ["switch"]`, `channels` (count),
-  `state.wifi_rssi`, plus the usual `online`, `last_seen_at`, `last_ip`, `fw_version`. Rename/settings/remove
-  go through the existing device routes. Discovery items carry `type` and `channels`; pairing is unchanged.
-- A light is one channel: `{id, device_id, channel, name, room, on}`. Pairing creates one per channel named
-  `Switch {n}`, `room: null`. Its online state is its board's (not stored on the light).
-- `GET /api/lights` → `{data: [light]}`. `PATCH /api/lights/{id}` `{on?, name?, room?}` → `{data: light}`;
-  `on` to an unreachable board → 503 `device_unreachable`, name/room are saved regardless (DB first).
-  `POST /api/lights/off` → `{data: [light]}` (reachable ones off). `POST /api/lights/{id}/identify` → 202 (blink).
-- Broadcast `.light.state {light}` after a change (also one made on the wall switch).
+Contract (the backend's `../smartHome/CLAUDE.md` is the reference):
+- A switch board is a device: `type: "switch"`, `type_label`, `capabilities: ["switch"]`, `state.wifi_rssi`, plus
+  the usual `online`, `last_seen_at`, `last_ip`, `fw_version` (no button count on the device). Rename/settings/remove
+  go through the existing device routes. Discovery items carry `type` and `buttons` (count). Pairing is unchanged.
+- A light is one button of a board: `{id, device_id, button, name, room}`. **No on/off state**: the board owns it.
+  Pairing creates one per button, named by the board or `Button {n}`, `room: null`. Its online state is its board's.
+- `GET /api/lights` → `{data: [light]}`. `PATCH /api/lights/{id}` `{name?, room?}` → `{data: light}` (DB only, works
+  offline; needs Settings). `POST /api/lights/{id}/press` (needs Control) **queues** the press → 202
+  `{data: press}`, press = `{id, light_id, device_id, button, status, attempts, on, error, queued_at, finished_at}`,
+  `status` `queued` → `running` → `done` (`on` = the board's answer: `true`/`false`, `null` if it didn't say) or
+  `failed` (`error {code, message}`: a device code, or `press_expired` when the board stayed busy too long). Offline
+  board → 503 `device_unreachable` at once. `GET /api/lights/{id}/presses/{pressId}` (needs View) → the press's
+  current state (kept 10 min; 404 when unknown): the polling fallback. Nothing goes in the DB.
+- Broadcast `.light.updated {light}` after a rename/move, `.light.pressed {press}` when a queued press ends
+  (`done`/`failed`, to everyone who can view the board). `useRealtime` hands it to `settlePress`; `usePressLight`
+  waits for it, polls every 1 s while the socket is down (5 s as a safety net while it's up) and gives up after
+  90 s with `device_unreachable`.
 
 UI rules: switch boards get no dashboard card; one Lights card lists the lights. `useLights` only runs while the
 user has a switch board (pages use `useBoardLights`, which does this). Use `describeSwitchError` for light errors ("Switch didn't respond").
+Never show a light as on/off from stored data: the UI has a Press action and shows the board's answer ("Turned on" /
+"Turned off" / "Pressed") for a few seconds as local component state, never in the query cache. No "All off".
 
 ## Roles and permissions
 
@@ -191,7 +202,7 @@ user has a switch board (pages use `useBoardLights`, which does this). Use `desc
 - Each device carries `permissions` (`view`, `control`, `alarms`, `settings`); check with `can(device, PERM.X)`. A
   light's permissions are its board's (`light.board` from `withBoards`). Whole sections a member can't use are
   hidden; single actions inside a visible section are shown locked with `<Locked hint={lockHint(perm)}>` (and
-  `Toggle locked`). "All off" only counts lights with Control.
+  `Toggle locked`). Pressing a light needs Control; renaming it needs Settings.
 - `.device.permissions {device_id, permissions}` patches the device; `[]` calls `forgetDevice` (device, alarms,
   readings, lights) and `onAccessLost` (AppShell leaves that device's page and toasts). An unknown device refetches.
 - Tests: `renderWithProviders(ui, {user: makeOwner()})` seeds the signed-in user; `makeMember()`, `makeMemberRow()`.

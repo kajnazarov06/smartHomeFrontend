@@ -57,6 +57,7 @@ export const ERR = Object.freeze({
   DEVICE_UNAUTHORIZED: 'device_unauthorized',
   DEVICE_REJECTED: 'device_rejected',
   DEVICE_NOT_FOUND: 'device_not_found',
+  PRESS_EXPIRED: 'press_expired',
   INVALID_PAIRING_CODE: 'invalid_pairing_code',
   PAIRING_LOCKED: 'pairing_locked',
   UNSUPPORTED_DEVICE_TYPE: 'unsupported_device_type',
@@ -131,6 +132,8 @@ export function describeError(err, fallback = 'Something went wrong', noun = 'cl
       return `${capitalize(noun)} rejected the app — pair it again`;
     case ERR.DEVICE_REJECTED:
       return err.message || `${capitalize(noun)} rejected the change`;
+    case ERR.PRESS_EXPIRED:
+      return `${capitalize(noun)} was busy, try again`;
     case ERR.UNSUPPORTED_DEVICE_TYPE:
       return 'This device type is not supported';
     case ERR.PAIRING_LOCKED:
