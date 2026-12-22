@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Clock3, Lightbulb, Radar, TimerOff } from 'lucide-react';
+import { Check, Clock3, Lightbulb, Power, Radar, TimerOff } from 'lucide-react';
 import { ERR, describeError } from '../api/client';
 import { useRenameDevice } from '../hooks/useDevices';
-import { useIdentifyLight, useLights, useUpdateLight } from '../hooks/useLights';
+import { useLights, usePressLight, useUpdateLight } from '../hooks/useLights';
 import { SCAN_TIMEOUT, usePairConfirm, usePairStart, useProbe, useScan } from '../hooks/usePairing';
 import { useNow } from '../lib/useNow';
 import { formatCountdown } from '../lib/format';
 import { DEVICE_NAME_MAX, deviceNameError } from '../lib/deviceName';
 import { DEVICE_TYPE, deviceNoun } from '../lib/deviceTypes';
-import { LIGHT_NAME_SUGGESTIONS, ROOMS, describeSwitchError, isSwitchBoard, plural } from '../lib/lights';
+import {
+  LIGHT_NAME_SUGGESTIONS,
+  ROOMS,
+  describePress,
+  describeSwitchError,
+  isDefaultLightName,
+  isSwitchBoard,
+  lightsOf,
+  plural,
+} from '../lib/lights';
 import { Modal } from '../components/Modal';
 import { Banner, Button, SelectField, Skeleton, Spinner, TextField } from '../components/ui';
 import { PairingCodeInput } from '../components/PairingCodeInput';
@@ -580,7 +589,8 @@ function NameStep({ device, onDone }) {
 
 function TypeBadge({ device }) {
   if (device.type === DEVICE_TYPE.SWITCH) {
-    return <span className="badge badge-pairing type-badge">Switch · {plural(device.channels ?? 1, 'channel')}</span>;
+    const label = device.buttons ? `Switch · ${plural(device.buttons, 'button')}` : 'Switch';
+    return <span className="badge badge-pairing type-badge">{label}</span>;
   }
   return device.type === DEVICE_TYPE.CLOCK ? <span className="badge type-badge">Clock</span> : null;
 }
@@ -588,36 +598,35 @@ function TypeBadge({ device }) {
 const joinNames = (names) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
-/** "Switch 2" is the name the backend gives a fresh channel; show it as an empty field. */
-const isDefaultName = (light) => light.name === `Switch ${light.channel}`;
+/** How long the board's answer to a Press stays next to the button. */
+const ANSWER_MS = 4000;
 
-const BLINK_MS = 2500;
-
-/** Step 3 for a switch board: a name and a room for each of its channels. */
+/** Step 3 for a switch board: a name and a room for each of its buttons. */
 function NameLightsStep({ device, onDone }) {
   const toast = useToast();
   const { data: allLights, isPending, isError, refetch } = useLights();
   const update = useUpdateLight();
-  const identify = useIdentifyLight();
-  const lights = (allLights ?? []).filter((l) => l.device_id === device.id).sort((a, b) => a.channel - b.channel);
+  const press = usePressLight();
+  const lights = lightsOf(allLights, device.id);
   const [drafts, setDrafts] = useState({}); // id → {name, room}
-  const [blinking, setBlinking] = useState(null);
+  const [answer, setAnswer] = useState(null); // {id, text} of the last press
   const [saving, setSaving] = useState(false);
-  const blinkTimer = useRef(null);
-  useEffect(() => () => clearTimeout(blinkTimer.current), []);
+  const answerTimer = useRef(null);
+  useEffect(() => () => clearTimeout(answerTimer.current), []);
 
-  const draft = (l) => drafts[l.id] ?? { name: isDefaultName(l) ? '' : l.name, room: l.room || ROOMS[0] };
+  const draft = (l) => drafts[l.id] ?? { name: isDefaultLightName(l) ? '' : l.name, room: l.room || ROOMS[0] };
   const setDraft = (l, patch) => setDrafts((d) => ({ ...d, [l.id]: { ...draft(l), ...patch } }));
 
+  // Presses the button on the board, so the user sees which light it drives.
   const test = (l) => {
-    clearTimeout(blinkTimer.current);
-    setBlinking(l.id);
-    blinkTimer.current = setTimeout(() => setBlinking(null), BLINK_MS);
-    identify.mutate(l.id, {
-      onError: (err) => {
-        setBlinking(null);
-        toast.error(`Couldn't test the switch — ${describeSwitchError(err)}`);
+    clearTimeout(answerTimer.current);
+    setAnswer(null);
+    press.mutate(l.id, {
+      onSuccess: (pressed) => {
+        setAnswer({ id: l.id, text: describePress(pressed?.on ?? null) });
+        answerTimer.current = setTimeout(() => setAnswer(null), ANSWER_MS);
       },
+      onError: (err) => toast.error(`Couldn't press the button — ${describeSwitchError(err)}`),
     });
   };
 
@@ -634,15 +643,15 @@ function NameLightsStep({ device, onDone }) {
     onDone(final.map((f) => f.name));
   };
 
-  const count = plural(lights.length || device.channels || 1, 'switch', 'switches');
+  const count = plural(lights.length || 1, 'button');
 
   return (
     <form onSubmit={finish} style={{ display: 'flex', flexDirection: 'column', gap: 18 }} noValidate>
       <div>
         <h2 className="step-title">Name your lights</h2>
         <p className="step-text">
-          This board has <strong style={{ color: 'var(--text)' }}>{count}</strong>. Press Test to see which light it
-          controls. {lights.length === 1 ? 'It is' : 'All are'} added to <strong style={{ color: 'var(--text)' }}>Lights</strong>.
+          This board has <strong style={{ color: 'var(--text)' }}>{count}</strong>. Press one to see which light it
+          switches. {lights.length === 1 ? 'It is' : 'All are'} added to <strong style={{ color: 'var(--text)' }}>Lights</strong>.
         </p>
       </div>
 
@@ -658,15 +667,27 @@ function NameLightsStep({ device, onDone }) {
       ) : (
         lights.map((l, i) => {
           const d = draft(l);
-          const isBlinking = blinking === l.id;
+          const pressing = press.isPending && press.variables === l.id;
+          const said = answer?.id === l.id ? answer.text : null;
           return (
             <div key={l.id} className="channel">
               <div className="channel-head">
-                <span className="label">Switch {l.channel}</span>
-                <Button className="btn-sm" onClick={() => test(l)} aria-label={`Test switch ${l.channel}`}>
-                  <span className={`blink-dot ${isBlinking ? 'on' : ''}`} aria-hidden="true" />
-                  {isBlinking ? 'Blinking…' : 'Test'}
-                </Button>
+                <span className="label">Button {l.button}</span>
+                <span className="channel-press">
+                  <span className="muted" aria-live="polite">
+                    {said}
+                  </span>
+                  <Button
+                    className="btn-sm"
+                    onClick={() => test(l)}
+                    loading={pressing}
+                    disabled={press.isPending && !pressing} // one shared mutation: a second press would drop the first's answer
+                    aria-label={`Press button ${l.button}`}
+                  >
+                    {!pressing && <Power size={16} strokeWidth={1.75} aria-hidden="true" />}
+                    Press
+                  </Button>
+                </span>
               </div>
               <div className="channel-fields">
                 <TextField
@@ -683,7 +704,7 @@ function NameLightsStep({ device, onDone }) {
                   ))}
                 </SelectField>
               </div>
-              <div className="suggestions" aria-label={`Name ideas for switch ${l.channel}`} role="group">
+              <div className="suggestions" aria-label={`Name ideas for button ${l.button}`} role="group">
                 {LIGHT_NAME_SUGGESTIONS.filter((s) => s !== d.name)
                   .slice(0, 3)
                   .map((s) => (
@@ -699,7 +720,7 @@ function NameLightsStep({ device, onDone }) {
 
       <div className="step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 4 }}>
         <Button type="submit" variant="primary" loading={saving} disabled={isPending || isError}>
-          Add {plural(lights.length || device.channels || 1, 'light')}
+          Add {plural(lights.length || 1, 'light')}
         </Button>
       </div>
     </form>

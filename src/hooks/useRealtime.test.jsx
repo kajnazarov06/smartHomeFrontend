@@ -3,7 +3,8 @@ import { act, renderHook } from '@testing-library/react';
 import { getEcho } from '../lib/echo';
 import { connection } from '../lib/connection';
 import { createTestQueryClient, queryWrapper } from '../test/utils';
-import { makeBoard, makeDevice, makeLight } from '../test/fixtures';
+import { makeBoard, makeDevice, makeLight, makePress } from '../test/fixtures';
+import { onPressFinal } from '../lib/lightPresses';
 import { useRealtime } from './useRealtime';
 
 vi.mock('../lib/echo');
@@ -98,6 +99,26 @@ describe('useRealtime', () => {
     act(() => handlers['.device.permissions']({ device_id: 'clk-1', permissions: ['view', 'alarms'] }));
     expect(qc.getQueryData(['devices'])[0].permissions).toEqual(['view', 'alarms']);
     expect(qc.getQueryData(['device', 'clk-1']).permissions).toEqual(['view', 'alarms']);
+  });
+
+  it('.light.updated patches the renamed light only', () => {
+    const { qc, handlers } = setup();
+    qc.setQueryData(['lights'], [makeLight(), makeLight({ id: 'x', name: 'Other' })]);
+    act(() => handlers['.light.updated']({ light: makeLight({ name: 'Desk lamp', room: 'Bedroom' }) }));
+    expect(qc.getQueryData(['lights']).map((l) => [l.name, l.room])).toEqual([
+      ['Desk lamp', 'Bedroom'],
+      ['Other', 'Living room'],
+    ]);
+  });
+
+  it('.light.pressed hands the result to the press waiting for it, not to the cache', () => {
+    const { qc, handlers } = setup();
+    qc.setQueryData(['lights'], [makeLight()]);
+    const got = vi.fn();
+    onPressFinal('p-1', got);
+    act(() => handlers['.light.pressed']({ press: makePress({ status: 'done', on: true }) }));
+    expect(got).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1', on: true }));
+    expect(qc.getQueryData(['lights'])).toEqual([makeLight()]);
   });
 
   it('.device.permissions with [] drops the device and its lights, after telling onAccessLost', () => {

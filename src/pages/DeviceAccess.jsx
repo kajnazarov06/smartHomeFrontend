@@ -16,7 +16,7 @@ const SAVED_MS = 2000;
 /** Columns: what each permission allows, and which devices it applies to (`null` = every device). */
 const COLUMNS = [
   { perm: PERM.VIEW, hint: 'See status, history, alarms, lights', applies: null },
-  { perm: PERM.CONTROL, hint: 'Turn lights on/off', applies: CAP.SWITCH, na: 'Only for switch boards' },
+  { perm: PERM.CONTROL, hint: 'Press light buttons', applies: CAP.SWITCH, na: 'Only for switch boards' },
   { perm: PERM.ALARMS, hint: 'Add, edit, delete alarms', applies: CAP.ALARM, na: 'Only for clocks' },
   { perm: PERM.SETTINGS, hint: 'Rename, brightness, time zone, light names', applies: null },
 ];
@@ -25,8 +25,7 @@ const applies = (device, col) => !col.applies || hasCap(device, col.applies);
 
 function deviceSub(device) {
   const kind = device.type_label || (isSwitchBoard(device) ? 'Switch board' : 'Device');
-  const extra = !device.online ? 'offline' : isSwitchBoard(device) && device.channels ? plural(device.channels, 'light') : null;
-  return [kind, extra].filter(Boolean).join(' · ');
+  return [kind, device.online ? null : 'offline'].filter(Boolean).join(' · ');
 }
 
 /** The owner picks, device by device, what one member may do. Each row saves on its own. */

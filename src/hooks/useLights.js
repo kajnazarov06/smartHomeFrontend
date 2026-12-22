@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/endpoints';
+import { ApiError, ERR } from '../api/client';
+import { connection } from '../lib/connection';
 import { isSwitchBoard, withBoards } from '../lib/lights';
+import { PRESS_STATUS, isFinalPress, onPressFinal, settlePress } from '../lib/lightPresses';
 import { usePollInterval } from './useDevices';
 import { qk } from './keys';
 
 /**
- * Every light of the user: `[{id, device_id, channel, name, room, on}]`. Pass `enabled: false` while the user
- * has no switch board, so the endpoint isn't asked for nothing.
+ * Every light of the user: `[{id, device_id, button, name, room}]`. A light is one button of a switch board; the
+ * board owns on/off, so there is no light state here. Pass `enabled: false` while the user has no switch board,
+ * so the endpoint isn't asked for nothing.
  */
 export function useLights({ enabled = true } = {}) {
   const refetchInterval = usePollInterval();
@@ -29,8 +33,8 @@ export function patchLights(qc, match, fn) {
 }
 
 /**
- * Switch, rename or move a light: `mutate({id, on?, name?, room?})`. Optimistic; on error only that light
- * goes back, so a failed toggle doesn't undo another one made meanwhile.
+ * Rename or move a light: `mutate({id, name?, room?})`. Optimistic; on error only that light goes back, so a
+ * failed rename doesn't undo another one made meanwhile.
  */
 export function useUpdateLight() {
   const qc = useQueryClient();
@@ -43,27 +47,82 @@ export function useUpdateLight() {
       return { prev };
     },
     onError: (_e, { id }, ctx) => ctx?.prev && patchLights(qc, (l) => l.id === id, () => ctx.prev),
-    onSuccess: (light) => light && patchLights(qc, (l) => l.id === light.id, () => light),
+    onSuccess: (light) => light && patchLights(qc, (l) => l.id === light.id, () => toStored(light)),
   });
 }
 
-/** `mutate(ids)`: turns off every reachable light; `ids` are the ones to switch off right away in the UI. */
-export function useAllLightsOff() {
-  const qc = useQueryClient();
+/** Poll a queued press this often: fast while the socket is down, slowly as a safety net while it is up. */
+export const PRESS_POLL_MS = { socketDown: 1000, socketUp: 5000 };
+/** Give up waiting after this long (the backend's press job times out after 80 s). */
+export const PRESS_TIMEOUT_MS = 90_000;
+
+const noAnswer = (press) =>
+  new ApiError({ message: "The switch didn't respond", status: 0, code: ERR.DEVICE_UNREACHABLE, data: press });
+
+/**
+ * Wait for a queued press to end: `.light.pressed` (via `settlePress`) or a poll of `fetchPress()`. Resolves to the
+ * final press (`done` or `failed`); rejects when nothing is known after `PRESS_TIMEOUT_MS` or the press is gone.
+ */
+export function waitForPress(press, fetchPress) {
+  if (isFinalPress(press)) return Promise.resolve(press);
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    let settled = false;
+    let timer = null;
+    let off = () => {};
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      off();
+      fn(value);
+    };
+    const schedule = () => {
+      if (settled) return;
+      const ms = connection.get().socket === 'connected' ? PRESS_POLL_MS.socketUp : PRESS_POLL_MS.socketDown;
+      timer = setTimeout(tick, ms);
+    };
+    const tick = async () => {
+      if (Date.now() - started >= PRESS_TIMEOUT_MS) return finish(reject, noAnswer(press));
+      try {
+        const current = await fetchPress();
+        if (isFinalPress(current)) return settlePress(current); // also tells other waiters of this press
+      } catch (err) {
+        if (err?.status === 404) return finish(reject, noAnswer(press)); // expired or unknown: nothing to wait for
+        // Server blip: keep trying until the timeout.
+      }
+      schedule();
+    };
+    off = onPressFinal(press.id, (final) => finish(resolve, final));
+    schedule();
+  });
+}
+
+/** A `failed` press as an ApiError, so `describeSwitchError` and the toasts treat it like any device error. */
+const pressError = (press) =>
+  new ApiError({
+    message: press.error?.message || "The switch didn't respond",
+    status: 0,
+    code: press.error?.code ?? ERR.DEVICE_UNREACHABLE,
+    data: press,
+  });
+
+/**
+ * Press a light's button on its board: `mutate(id)`. The backend queues the press (202) and the mutation stays
+ * pending until the board has answered. Resolves to the final press `{id, light_id, status: 'done', on}` (`on` =
+ * the board's answer, `null` when it didn't say); a `failed` press rejects with its `error.code`. The answer is a
+ * snapshot, not state: it isn't written to the cache, since the wall switch can change it at any time.
+ */
+export function usePressLight() {
   return useMutation({
-    mutationFn: () => api.allLightsOff(),
-    onMutate: async (ids = []) => {
-      await qc.cancelQueries({ queryKey: qk.lights });
-      const prev = qc.getQueryData(qk.lights);
-      patchLights(qc, (l) => ids.includes(l.id), (l) => ({ ...l, on: false }));
-      return { prev };
+    mutationFn: async (id) => {
+      const press = await api.pressLight(id);
+      const final = await waitForPress(press, () => api.lightPress(id, press.id));
+      if (final.status === PRESS_STATUS.FAILED) throw pressError(final);
+      return final;
     },
-    onError: (_e, _v, ctx) => ctx?.prev && qc.setQueryData(qk.lights, ctx.prev),
-    onSuccess: (lights) => Array.isArray(lights) && qc.setQueryData(qk.lights, lights),
   });
 }
 
-/** Blink a light so the user can tell which one a channel drives (Add device → Test). */
-export function useIdentifyLight() {
-  return useMutation({ mutationFn: (id) => api.identifyLight(id) });
-}
+/** A light as kept in the cache: without a press answer. */
+const toStored = ({ on: _on, ...light }) => light;

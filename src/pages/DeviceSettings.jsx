@@ -168,7 +168,7 @@ export function DeviceSettings({ device, onClose }) {
           <h2 id="st-danger">Danger zone</h2>
           <p>
             {isSwitchBoard(device)
-              ? `Removing the switch deletes its ${device.channels === 1 ? 'light' : 'lights'} from this app. You'll need to pair it again to use it.`
+              ? "Removing the switch deletes its lights from this app. You'll need to pair it again to use it."
               : "Removing the clock deletes its alarms and history from this app. You'll need to pair it again to use it."}
           </p>
           <Button variant="danger-outline" onClick={() => setConfirming(true)}>

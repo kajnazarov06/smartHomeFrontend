@@ -41,7 +41,6 @@ export function makeBoard(overrides = {}) {
     type: DEVICE_TYPE.SWITCH,
     type_label: 'Smart switch',
     capabilities: [CAP.SWITCH],
-    channels: 2,
     next_alarm: null,
     state: { wifi_rssi: -50 },
     settings: {},
@@ -49,9 +48,26 @@ export function makeBoard(overrides = {}) {
   });
 }
 
-/** A light (one channel of a switch board). */
+/** A light (one button of a switch board; no on/off state). */
 export function makeLight(overrides = {}) {
-  return { id: 'SW-1-1', device_id: 'SW-1', channel: 1, name: 'Main room light', room: 'Living room', on: false, ...overrides };
+  return { id: 'SW-1-1', device_id: 'SW-1', button: 1, name: 'Main room light', room: 'Living room', ...overrides };
+}
+
+/** A queued light press as `POST /lights/{id}/press` answers it (202); pass `status: 'done'`/`'failed'` for a result. */
+export function makePress(overrides = {}) {
+  return {
+    id: 'p-1',
+    light_id: 'SW-1-1',
+    device_id: 'SW-1',
+    button: 1,
+    status: 'queued',
+    attempts: 0,
+    on: null,
+    error: null,
+    queued_at: '2026-12-22T10:00:00+00:00',
+    finished_at: null,
+    ...overrides,
+  };
 }
 
 /** The signed-in owner (sees everything, owner-only screens included). */
